@@ -12,6 +12,7 @@ import {
   type TutorResponse,
 } from '../../src/shared/index.js';
 import { App } from '../../src/client/App';
+import { deriveVoiceUiState } from '../../src/client/components/QuestionComposerBar';
 import {
   guardAcquiredMediaStream,
   stopAllMediaStreamTracks,
@@ -26,8 +27,10 @@ import {
 } from '../../src/client/state/labReducer';
 import { EXPERIMENT_PRESETS } from '../../src/client/state/presets';
 import {
+  VECTOR_COLORS,
   buildRenderedVectorArrows,
   computeDistinctVectorScales,
+  resolveNonOverlappingLabels,
 } from '../../src/client/visualization/vectorScaling';
 import { createWorldViewport } from '../../src/client/visualization/viewport';
 
@@ -467,8 +470,106 @@ describe('Distinct Per-Quantity SI Vector Scaling & Isotropic Viewport', () => {
     expect(html).toContain('Projectile Motion');
     expect(html).toContain('Comparative Free Fall');
     expect(html).toContain('Independent SI scales');
+    expect(html).toContain('SCHEMATIC FBD');
     expect(html).toContain('Governing Equations');
-    expect(html).toContain('Gemini Scientific Tutor');
+    expect(html).toContain('Contextual Gemini Tutor');
+    expect(html).toContain('Voice: idle');
+  });
+
+  it('encodes semantic colors + non-color stroke/marker shapes, zoom scaling, voice UI states, and collision-free labels', () => {
+    const measurements = evaluateExperimentAtTime(DEFAULT_PROJECTILE_CONFIG, 0.4);
+    const scales = computeDistinctVectorScales(measurements);
+    const arrows = buildRenderedVectorArrows(
+      measurements.vectors,
+      scales,
+      DEFAULT_VISUALIZATION_PREFERENCES,
+    );
+
+    const velArrow = arrows.find((a) => a.vector.category === 'velocity');
+    const compArrow = arrows.find((a) => a.vector.category === 'velocity_component_x');
+    const accArrow = arrows.find((a) => a.vector.category === 'acceleration');
+    const gravArrow = arrows.find((a) => a.vector.category === 'gravity_force');
+
+    expect(velArrow?.colorHex).toBe(VECTOR_COLORS.velocity);
+    expect(velArrow?.markerShape).toBe('open_chevron');
+    expect(velArrow?.strokePattern).toBe('solid');
+
+    expect(compArrow?.strokePattern).toBe('dashed');
+    expect(accArrow?.colorHex).toBe(VECTOR_COLORS.acceleration);
+    expect(accArrow?.markerShape).toBe('diamond');
+    expect(accArrow?.strokePattern).toBe('dash_dot');
+
+    expect(gravArrow?.colorHex).toBe(VECTOR_COLORS.gravity_force);
+    expect(gravArrow?.markerShape).toBe('filled_triangle');
+
+    // Zoom doubles pxPerMeter isotropically
+    const vp1 = createWorldViewport(measurements.worldBounds, 860, 446, 1);
+    const vp2 = createWorldViewport(measurements.worldBounds, 860, 446, 2);
+    expect(vp2.pxPerMeter).toBeCloseTo(vp1.pxPerMeter * 2, 5);
+
+    // Non-overlapping label solver separates co-located candidates cleanly
+    const placed = resolveNonOverlappingLabels(
+      [
+        { id: 'l1', text: 'F_g = 19.62 N', colorHex: '#FB7185', tipX: 200, tipY: 300, preferredDx: 8, preferredDy: 0 },
+        { id: 'l2', text: 'a = 9.81 m/s²', colorHex: '#A855F7', tipX: 200, tipY: 300, preferredDx: 8, preferredDy: 0 },
+      ],
+      { minX: 50, maxX: 800, minY: 20, maxY: 400 },
+    );
+    expect(placed).toHaveLength(2);
+    const [b1, b2] = placed;
+    const intersects =
+      b1!.x < b2!.x + b2!.width &&
+      b1!.x + b1!.width > b2!.x &&
+      b1!.y < b2!.y + b2!.height &&
+      b1!.y + b1!.height > b2!.y;
+    expect(intersects).toBe(false);
+
+    // Voice UI state machine covers idle, listening, processing, speaking, error
+    expect(
+      deriveVoiceUiState({
+        recorderStatus: 'idle',
+        recorderError: null,
+        tutorLoading: false,
+        lastModality: 'text',
+        speakingEntryId: null,
+      }),
+    ).toBe('idle');
+    expect(
+      deriveVoiceUiState({
+        recorderStatus: 'recording',
+        recorderError: null,
+        tutorLoading: false,
+        lastModality: 'voice',
+        speakingEntryId: null,
+      }),
+    ).toBe('listening');
+    expect(
+      deriveVoiceUiState({
+        recorderStatus: 'idle',
+        recorderError: null,
+        tutorLoading: true,
+        lastModality: 'voice',
+        speakingEntryId: null,
+      }),
+    ).toBe('processing');
+    expect(
+      deriveVoiceUiState({
+        recorderStatus: 'idle',
+        recorderError: null,
+        tutorLoading: false,
+        lastModality: 'text',
+        speakingEntryId: 'tutor-1',
+      }),
+    ).toBe('speaking');
+    expect(
+      deriveVoiceUiState({
+        recorderStatus: 'idle',
+        recorderError: 'Mic denied',
+        tutorLoading: false,
+        lastModality: 'voice',
+        speakingEntryId: null,
+      }),
+    ).toBe('error');
   });
 
   it('immediately stops all MediaStreamTracks when cancelled or unmounted during pending getUserMedia', async () => {

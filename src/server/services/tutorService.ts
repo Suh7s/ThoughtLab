@@ -1,5 +1,7 @@
+import { ThinkingLevel } from '@google/genai';
 import {
   COORDINATE_CONVENTION,
+  PHYSICAL_CONSTANTS,
   SUPPORTED_EXPERIMENT_CAPABILITIES,
   evaluateExperimentAtTime,
   type AudioTutorRequest,
@@ -43,6 +45,9 @@ const PRIMARY_SYSTEM_INSTRUCTION = [
   '5. Action Selection:',
   '   - CREATE_EXPERIMENT: Learner asks to set up a new experiment or switch between projectile_motion and comparative_free_fall.',
   '   - UPDATE_EXPERIMENT: Learner asks to change parameters of the current experiment (e.g., speed, angle, mass, height, gravity, dragRegime, or adding a comparison object).',
+  `     Running the current experiment on another world is an UPDATE_EXPERIMENT. Put the new gravity in proposedExperiment.params.gravityMpS2, leaving unrelated fields out. For example, on Mars return proposedExperiment: {"params":{"gravityMpS2":${PHYSICAL_CONSTANTS.MARS_GRAVITY_M_S2}}}. The Moon preset uses ${PHYSICAL_CONSTANTS.MOON_GRAVITY_M_S2} m/s².`,
+  '     For a launch or drop, encode every requested input before writing prose. Set body fields inside params.objects: launchSpeedMpS and launchAngleDeg (velocityMode polar) for a launch, y0M for starting height, massKg for mass, and vy0MpS = 0 for a drop. Use one object per body, including all retained bodies when updating this list. Environment fields such as gravityMpS2 and dragRegime belong directly under params. For drops with air resistance select comparative_free_fall and quadratic_air_drag.',
+  '     For CREATE or UPDATE use a short draft explanation and no suggested prompts. The next pass explains the computed result. Omit optional metadata and redundant fields.',
   '   - EXPLAIN: Learner asks a conceptual or quantitative question about the active experiment, OR trigger is "parameter_change" (explain the physical consequence comparing previous vs. current authoritative state).',
   '   - SET_VISUALIZATION: Learner asks to toggle velocity/acceleration/force vectors, vector components, grid, trajectory trail, playbackRate, or activeGraph.',
   '   - SEEK_TIME: Learner asks to jump/scrub playback to a specific timestamp (e.g., apex or impact).',
@@ -397,28 +402,41 @@ export class TutorService {
     };
 
     // 3. Primary Gemini structured action & reasoning call
-    const primaryResponse = await this.genaiClient.generateContent({
+    const generatePrimary = (instruction: string) => this.genaiClient.generateContent({
       model: this.config.geminiModel,
       contents: [{ role: 'user', parts: userParts }],
       config: {
-        systemInstruction: PRIMARY_SYSTEM_INSTRUCTION,
+        systemInstruction: instruction,
         responseMimeType: 'application/json',
         responseSchema: GEMINI_PRIMARY_TURN_SCHEMA,
         maxOutputTokens: this.config.maxOutputTokens,
+        // Leave the bounded response budget available for the structured experiment.
+        ...(this.config.geminiModel === 'gemini-3.5-flash-lite'
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+          : {}),
         temperature: 0.2,
         abortSignal,
       },
     });
 
+    let primaryResponse = await generatePrimary(PRIMARY_SYSTEM_INSTRUCTION);
     accumulateUsage(usage, primaryResponse);
-
-    const primaryRawText = extractResponseText(primaryResponse);
-    const resolution = parseAndValidatePrimaryTurn({
-      rawText: primaryRawText,
+    const resolvePrimary = (response: GenAIClientResponse) => parseAndValidatePrimaryTurn({
+      learnerMessage: options.userMessage,
+      rawText: extractResponseText(response),
       trigger: options.trigger,
       currentConfig: context.currentConfig,
       currentMeasurements,
     });
+    let resolution = resolvePrimary(primaryResponse);
+    const finishReason = primaryResponse.candidates?.[0]?.finishReason;
+    if (options.modality === 'text' && (finishReason === 'MAX_TOKENS' ||
+        (finishReason === 'STOP' && resolution.malformedOutput))) {
+      primaryResponse = await generatePrimary(PRIMARY_SYSTEM_INSTRUCTION +
+        '\nReturn a compact JSON object. Include every requested physical parameter, omit optional metadata and use a one-sentence explanation.');
+      accumulateUsage(usage, primaryResponse);
+      resolution = resolvePrimary(primaryResponse);
+    }
 
     let finalExplanation = resolution.draftExplanation;
     let finalKeyInsight = resolution.draftKeyInsight;

@@ -6,47 +6,72 @@ import type {
   VisualizationPreferences,
 } from '../../shared/index.js';
 
+/**
+ * Active trajectory & multi-body visual palette:
+ * Primary trajectory is Electric Blue (#3B82F6), with distinct stroke patterns
+ * for multi-body comparison so curves are distinguishable even without color.
+ */
 export const OBJECT_COLOR_PALETTE: Record<
   ObjectColorToken,
-  { readonly fill: string; readonly stroke: string; readonly trail: string; readonly badgeBg: string }
+  {
+    readonly fill: string;
+    readonly stroke: string;
+    readonly trail: string;
+    readonly trailDash?: string;
+    readonly badgeBg: string;
+  }
 > = {
   primary: {
-    fill: '#60A5FA',
+    fill: '#3B82F6',
     stroke: '#93C5FD',
     trail: '#3B82F6',
     badgeBg: 'rgba(59, 130, 246, 0.16)',
   },
   secondary: {
-    fill: '#A78BFA',
-    stroke: '#C4B5FD',
-    trail: '#8B5CF6',
-    badgeBg: 'rgba(139, 92, 246, 0.16)',
+    fill: '#38BDF8',
+    stroke: '#BAE6FD',
+    trail: '#38BDF8',
+    trailDash: '8 3',
+    badgeBg: 'rgba(56, 189, 248, 0.16)',
   },
   tertiary: {
-    fill: '#2DD4BF',
-    stroke: '#5EEAD4',
-    trail: '#14B8A6',
-    badgeBg: 'rgba(20, 184, 166, 0.16)',
+    fill: '#818CF8',
+    stroke: '#C7D2FE',
+    trail: '#818CF8',
+    trailDash: '4 2',
+    badgeBg: 'rgba(129, 140, 248, 0.16)',
   },
   quaternary: {
-    fill: '#F472B6',
-    stroke: '#F9A8D4',
-    trail: '#EC4899',
-    badgeBg: 'rgba(236, 72, 153, 0.16)',
+    fill: '#FBBF24',
+    stroke: '#FDE68A',
+    trail: '#FBBF24',
+    trailDash: '2 2',
+    badgeBg: 'rgba(251, 191, 36, 0.16)',
   },
 };
 
+export const REFERENCE_TRAJECTORY_COLOR = '#64748B';
+
+/**
+ * Authoritative Section 6 Semantic Vector Palette:
+ * - Forces (F_g, F_net, F_d): Coral / Red (#FB7185 / #F87171)
+ * - Velocity (v, v_x, v_y): Green (#22C55E / #34D399)
+ * - Acceleration (a): Distinct Purple (#A855F7 / #C084FC)
+ */
 export const VECTOR_COLORS: Record<VectorCategory, string> = {
-  velocity: '#38BDF8',
-  velocity_component_x: '#38BDF8',
-  velocity_component_y: '#38BDF8',
-  acceleration: '#F59E0B',
-  net_force: '#10B981',
+  velocity: '#22C55E',
+  velocity_component_x: '#34D399',
+  velocity_component_y: '#34D399',
+  acceleration: '#A855F7',
+  net_force: '#F87171',
   gravity_force: '#FB7185',
-  drag_force: '#34D399',
-  normal_force: '#A3E635',
-  friction_force: '#FB923C',
+  drag_force: '#FCA5A5',
+  normal_force: '#FDA4AF',
+  friction_force: '#FB7185',
 };
+
+export type VectorStrokePattern = 'solid' | 'dashed' | 'dash_dot' | 'dotted';
+export type VectorMarkerShape = 'filled_triangle' | 'open_chevron' | 'diamond';
 
 /**
  * Distinct per-quantity visual scale factors.
@@ -68,6 +93,10 @@ export interface RenderedVectorArrow {
   readonly vector: PhysicalVector;
   readonly colorHex: string;
   readonly dashed: boolean;
+  readonly strokePattern: VectorStrokePattern;
+  readonly strokeDasharray?: string;
+  readonly markerShape: VectorMarkerShape;
+  readonly semanticTag: 'v' | 'a' | 'F';
   /** Horizontal offset (px) separating parallel vertical vectors (a, F_g, F_net) so none occlude. */
   readonly lateralOffsetPx: number;
   /** Screen-space pixel delta (+du right, +dv down; so +y physical maps to negative dv). */
@@ -77,14 +106,30 @@ export interface RenderedVectorArrow {
   readonly formattedLabel: string;
 }
 
-const TARGET_VELOCITY_ARROW_PX = 76;
-const TARGET_ACCELERATION_ARROW_PX = 54;
-const TARGET_FORCE_ARROW_PX = 68;
-const MAX_ARROW_LENGTH_PX = 116;
+export interface PlacedLabelBox {
+  readonly id: string;
+  readonly text: string;
+  readonly colorHex: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+}
+
+const TARGET_VELOCITY_ARROW_PX = 68;
+const TARGET_ACCELERATION_ARROW_PX = 50;
+const TARGET_FORCE_ARROW_PX = 60;
+const MAX_ARROW_LENGTH_PX = 104;
 const MIN_VISIBLE_MAGNITUDE = 1e-3;
 
 function formatUnitDisplay(unit: PhysicalVector['unit']): string {
   return unit === 'm/s^2' ? 'm/s²' : unit;
+}
+
+function formatSymbolDisplay(symbol: string): string {
+  return symbol.replace(/[{}]/g, '');
 }
 
 function formatMagnitude(val: number): string {
@@ -150,9 +195,9 @@ export function computeDistinctVectorScales(
   const forcePxPerN = TARGET_FORCE_ARROW_PX / referenceForceN;
 
   const disclosureSummary =
-    `Independent SI scales — v: ${velocityPxPerMpS.toFixed(2)} px/(m/s) · ` +
-    `a: ${accelerationPxPerMpS2.toFixed(2)} px/(m/s²) · ` +
-    `F: ${forcePxPerN.toFixed(2)} px/N`;
+    `Independent SI scales — v: ${velocityPxPerMpS.toFixed(1)} px/(m/s) · ` +
+    `a: ${accelerationPxPerMpS2.toFixed(1)} px/(m/s²) · ` +
+    `F: ${forcePxPerN.toFixed(1)} px/N`;
 
   return {
     velocityPxPerMpS,
@@ -202,19 +247,66 @@ function getLateralOffsetPx(category: VectorCategory): number {
   // Separate co-linear vertical vectors so acceleration, gravity, and net force never overlap
   switch (category) {
     case 'acceleration':
-      return -12;
+      return -18;
     case 'gravity_force':
       return 0;
     case 'net_force':
-      return 12;
+      return 18;
     default:
       return 0;
   }
 }
 
+function getVisualEncoding(category: VectorCategory): {
+  readonly strokePattern: VectorStrokePattern;
+  readonly strokeDasharray?: string;
+  readonly markerShape: VectorMarkerShape;
+  readonly semanticTag: 'v' | 'a' | 'F';
+} {
+  switch (category) {
+    case 'velocity':
+      return {
+        strokePattern: 'solid',
+        markerShape: 'open_chevron',
+        semanticTag: 'v',
+      };
+    case 'velocity_component_x':
+    case 'velocity_component_y':
+      return {
+        strokePattern: 'dashed',
+        strokeDasharray: '5 3',
+        markerShape: 'open_chevron',
+        semanticTag: 'v',
+      };
+    case 'acceleration':
+      return {
+        strokePattern: 'dash_dot',
+        strokeDasharray: '6 3 1.8 3',
+        markerShape: 'diamond',
+        semanticTag: 'a',
+      };
+    case 'drag_force':
+      return {
+        strokePattern: 'dotted',
+        strokeDasharray: '2.5 2.5',
+        markerShape: 'filled_triangle',
+        semanticTag: 'F',
+      };
+    case 'net_force':
+    case 'gravity_force':
+    case 'normal_force':
+    case 'friction_force':
+      return {
+        strokePattern: 'solid',
+        markerShape: 'filled_triangle',
+        semanticTag: 'F',
+      };
+  }
+}
+
 /**
  * Projects authoritative SI PhysicalVector entries into screen-space arrow descriptors
- * using strictly separate per-unit scales.
+ * using strictly separate per-unit scales and non-color line/marker encodings.
  */
 export function buildRenderedVectorArrows(
   vectors: readonly PhysicalVector[],
@@ -240,17 +332,18 @@ export function buildRenderedVectorArrows(
     const dv = rawDv * clampRatio;
     const pixelLength = Math.hypot(du, dv);
 
-    const dashed =
-      vector.category === 'velocity_component_x' ||
-      vector.category === 'velocity_component_y' ||
-      vector.category === 'drag_force';
-
-    const formattedLabel = `${vector.symbol} = ${formatMagnitude(vector.magnitude)} ${formatUnitDisplay(vector.unit)}`;
+    const encoding = getVisualEncoding(vector.category);
+    const dashed = encoding.strokePattern !== 'solid';
+    const formattedLabel = `${formatSymbolDisplay(vector.symbol)} = ${formatMagnitude(vector.magnitude)} ${formatUnitDisplay(vector.unit)}`;
 
     arrows.push({
       vector,
       colorHex: VECTOR_COLORS[vector.category],
       dashed,
+      strokePattern: encoding.strokePattern,
+      strokeDasharray: encoding.strokeDasharray,
+      markerShape: encoding.markerShape,
+      semanticTag: encoding.semanticTag,
       lateralOffsetPx: getLateralOffsetPx(vector.category),
       pixelDelta: { du, dv },
       pixelLength,
@@ -260,4 +353,117 @@ export function buildRenderedVectorArrows(
   }
 
   return arrows;
+}
+
+/**
+ * Deterministic collision-free label placer inside plot bounds.
+ * Ensures vector, apex, and object callout pills never overlap on screen.
+ */
+export function resolveNonOverlappingLabels(
+  candidates: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly colorHex: string;
+    readonly tipX: number;
+    readonly tipY: number;
+    readonly preferredDx: number;
+    readonly preferredDy: number;
+  }[],
+  bounds: {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minY: number;
+    readonly maxY: number;
+  },
+  occupiedBoxes: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  }[] = [],
+): readonly PlacedLabelBox[] {
+  const placed: PlacedLabelBox[] = [];
+
+  const overlapsAny = (x: number, y: number, w: number, h: number): boolean => {
+    const pad = 3;
+    for (const b of occupiedBoxes) {
+      if (
+        x < b.x + b.width + pad &&
+        x + w + pad > b.x &&
+        y < b.y + b.height + pad &&
+        y + h + pad > b.y
+      ) {
+        return true;
+      }
+    }
+    for (const p of placed) {
+      if (
+        x < p.x + p.width + pad &&
+        x + w + pad > p.x &&
+        y < p.y + p.height + pad &&
+        y + h + pad > p.y
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const clampX = (x: number, w: number) =>
+    Math.max(bounds.minX + 4, Math.min(bounds.maxX - w - 4, x));
+  const clampY = (y: number, h: number) =>
+    Math.max(bounds.minY + 4, Math.min(bounds.maxY - h - 4, y));
+
+  const fallbackOffsets: readonly [number, number][] = [
+    [0, 0],
+    [0, -20],
+    [0, 20],
+    [-20, -22],
+    [20, -22],
+    [-24, 20],
+    [24, 20],
+    [-36, -12],
+    [36, -12],
+    [0, -38],
+    [0, 38],
+    [-48, -28],
+    [48, -28],
+    [56, 0],
+    [-56, 0],
+  ];
+
+  for (const c of candidates) {
+    const width = Math.ceil(c.text.length * 5.9 + 10);
+    const height = 16;
+
+    const baseLeft = c.preferredDx < 0 ? c.tipX - width + c.preferredDx : c.tipX + c.preferredDx;
+    const baseTop = c.tipY + c.preferredDy - height / 2;
+
+    let chosenX = clampX(baseLeft, width);
+    let chosenY = clampY(baseTop, height);
+
+    for (const [ox, oy] of fallbackOffsets) {
+      const tryX = clampX(baseLeft + ox, width);
+      const tryY = clampY(baseTop + oy, height);
+      if (!overlapsAny(tryX, tryY, width, height)) {
+        chosenX = tryX;
+        chosenY = tryY;
+        break;
+      }
+    }
+
+    placed.push({
+      id: c.id,
+      text: c.text,
+      colorHex: c.colorHex,
+      x: chosenX,
+      y: chosenY,
+      width,
+      height,
+      anchorX: c.tipX,
+      anchorY: c.tipY,
+    });
+  }
+
+  return placed;
 }

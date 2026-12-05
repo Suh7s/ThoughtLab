@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   DragRegime,
   ExperimentConfig,
@@ -20,6 +20,7 @@ interface NumericSliderFieldProps {
   readonly inputMin: number;
   readonly inputMax: number;
   readonly step: number;
+  readonly highlighted?: boolean;
   readonly onPreview: (val: number) => void;
   readonly onCommit: (val: number) => void;
 }
@@ -35,17 +36,39 @@ function NumericSliderField({
   inputMin,
   inputMax,
   step,
+  highlighted = false,
   onPreview,
   onCommit,
 }: NumericSliderFieldProps) {
   const [draft, setDraft] = useState<string>(() => String(Number(value.toFixed(3))));
   const [editing, setEditing] = useState(false);
+  const [localFlash, setLocalFlash] = useState(false);
+  const flashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!editing) {
       setDraft(String(Number(value.toFixed(3))));
     }
   }, [value, editing]);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerFlash = () => {
+    setLocalFlash(true);
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      setLocalFlash(false);
+      flashTimerRef.current = null;
+    }, 1300);
+  };
 
   const commitDraft = () => {
     setEditing(false);
@@ -56,18 +79,22 @@ function NumericSliderField({
     }
     const clamped = Math.min(inputMax, Math.max(inputMin, parsed));
     setDraft(String(Number(clamped.toFixed(3))));
+    if (Math.abs(clamped - value) > 1e-5) {
+      triggerFlash();
+    }
     onPreview(clamped);
     onCommit(clamped);
   };
 
+  const isHighlighted = highlighted || localFlash;
+
   return (
-    <div className="param-control-row">
+    <div className={`param-control-row ${isHighlighted ? 'param-row-changed' : ''}`}>
       <div className="param-label-row">
         <label htmlFor={`${id}-num`} className="param-label">
           {label}{' '}
-          <span className="param-symbol tabular">
-            ({symbol})
-          </span>
+          <span className="param-symbol tabular">({symbol})</span>
+          {isHighlighted && <span className="delta-dot" title="Recently modified parameter" />}
         </label>
         <div className="param-num-group tabular">
           <input
@@ -106,6 +133,7 @@ function NumericSliderField({
         onChange={(e) => {
           const next = Number(e.target.value);
           if (Number.isFinite(next)) {
+            triggerFlash();
             onPreview(next);
           }
         }}
@@ -126,6 +154,7 @@ function NumericSliderField({
           ) {
             const next = Number(e.currentTarget.value);
             if (Number.isFinite(next)) {
+              triggerFlash();
               onCommit(next);
             }
           }
@@ -139,6 +168,8 @@ export interface ParameterControlsProps {
   readonly config: ExperimentConfig;
   readonly selectedObjectId: string;
   readonly experimentRevision: number;
+  readonly changedParameterSummary?: readonly string[];
+  readonly hasPreviousComparison?: boolean;
   readonly onSelectObject: (objectId: string) => void;
   /** Immediate 60fps local physics update (zero network calls). */
   readonly onPreviewConfig: (nextConfig: ExperimentConfig) => void;
@@ -146,10 +177,20 @@ export interface ParameterControlsProps {
   readonly onScheduleCommit: (nextConfig: ExperimentConfig, immediate?: boolean) => void;
 }
 
+function matchesChangedToken(
+  summary: readonly string[] | undefined,
+  tokens: readonly string[],
+): boolean {
+  if (!summary || summary.length === 0) return false;
+  return summary.some((line) => tokens.some((tok) => line.includes(tok)));
+}
+
 export function ParameterControls({
   config,
   selectedObjectId,
   experimentRevision,
+  changedParameterSummary,
+  hasPreviousComparison = false,
   onSelectObject,
   onPreviewConfig,
   onScheduleCommit,
@@ -244,7 +285,10 @@ export function ParameterControls({
         id: newId,
         label: `Projectile ${letter}`,
         colorToken,
-        launchAngleDeg: Math.min(85, Math.max(-45, template.launchAngleDeg + (idx % 2 === 1 ? 15 : -15))),
+        launchAngleDeg: Math.min(
+          85,
+          Math.max(-45, template.launchAngleDeg + (idx % 2 === 1 ? 15 : -15)),
+        ),
       };
       const next: ExperimentConfig = {
         ...config,
@@ -305,14 +349,20 @@ export function ParameterControls({
 
   return (
     <div className="controls-stack">
-      {/* Object Selector & Multi-Body Comparison Bar */}
-      <section className="panel-card" aria-label="Bodies & Comparison">
+      <section className="panel-card" aria-label="Bodies & Launch Parameters">
         <div className="panel-card-header">
-          <h3 className="panel-heading">Bodies &amp; Comparison</h3>
+          <h3 className="panel-heading">Parameters</h3>
           <span className="rev-pill tabular" title="Committed experiment revision">
             rev #{experimentRevision}
           </span>
         </div>
+
+        {hasPreviousComparison && (
+          <div className="ref-saved-banner tabular">
+            <span className="ref-line-swatch" />
+            <span>Prior rev #{experimentRevision - 1} dashed for comparison</span>
+          </div>
+        )}
 
         <div className="object-tabs">
           {objects.map((obj) => {
@@ -347,12 +397,11 @@ export function ParameterControls({
               onClick={handleRemoveSelectedObject}
               title="Remove selected object"
             >
-              Remove
+              ×
             </button>
           )}
         </div>
 
-        {/* Selected Body Parameters */}
         {config.familyId === 'projectile_motion' ? (
           (() => {
             const body = config.params.objects[activeIndex] ?? config.params.objects[0]!;
@@ -382,7 +431,10 @@ export function ParameterControls({
                 const vy = body.vy0MpS ?? 14.14;
                 const speed = Number(Math.min(250, Math.hypot(vx, vy)).toFixed(2));
                 const angle = Number(
-                  Math.min(90, Math.max(-90, (Math.atan2(vy, Math.max(1e-6, vx)) * 180) / Math.PI)).toFixed(1),
+                  Math.min(
+                    90,
+                    Math.max(-90, (Math.atan2(vy, Math.max(1e-6, vx)) * 180) / Math.PI),
+                  ).toFixed(1),
                 );
                 patchBody({ velocityMode: 'polar', launchSpeedMpS: speed, launchAngleDeg: angle }, true);
               }
@@ -403,7 +455,7 @@ export function ParameterControls({
                     className={`seg-btn ${mode === 'components' ? 'active' : ''}`}
                     onClick={() => switchVelocityMode('components')}
                   >
-                    Cartesian (v_x0, v_y0)
+                    Components
                   </button>
                 </div>
 
@@ -420,6 +472,7 @@ export function ParameterControls({
                       inputMin={0}
                       inputMax={250}
                       step={0.5}
+                      highlighted={matchesChangedToken(changedParameterSummary, ['v0:'])}
                       onPreview={(v) => patchBody({ launchSpeedMpS: v }, false)}
                       onCommit={(v) => patchBody({ launchSpeedMpS: v }, true)}
                     />
@@ -434,6 +487,7 @@ export function ParameterControls({
                       inputMin={-90}
                       inputMax={90}
                       step={1}
+                      highlighted={matchesChangedToken(changedParameterSummary, ['angle:'])}
                       onPreview={(v) => patchBody({ launchAngleDeg: v }, false)}
                       onCommit={(v) => patchBody({ launchAngleDeg: v }, true)}
                     />
@@ -442,7 +496,7 @@ export function ParameterControls({
                   <>
                     <NumericSliderField
                       id="proj-vx0"
-                      label="Initial Horizontal Velocity"
+                      label="Horiz. Velocity"
                       symbol="v_x0"
                       unit="m/s"
                       value={body.vx0MpS ?? 14.14}
@@ -451,12 +505,13 @@ export function ParameterControls({
                       inputMin={-250}
                       inputMax={250}
                       step={0.5}
+                      highlighted={matchesChangedToken(changedParameterSummary, ['vx0:'])}
                       onPreview={(v) => patchBody({ vx0MpS: v }, false)}
                       onCommit={(v) => patchBody({ vx0MpS: v }, true)}
                     />
                     <NumericSliderField
                       id="proj-vy0"
-                      label="Initial Vertical Velocity"
+                      label="Vert. Velocity"
                       symbol="v_y0"
                       unit="m/s"
                       value={body.vy0MpS ?? 14.14}
@@ -465,6 +520,7 @@ export function ParameterControls({
                       inputMin={-250}
                       inputMax={250}
                       step={0.5}
+                      highlighted={matchesChangedToken(changedParameterSummary, ['vy0:'])}
                       onPreview={(v) => patchBody({ vy0MpS: v }, false)}
                       onCommit={(v) => patchBody({ vy0MpS: v }, true)}
                     />
@@ -482,23 +538,13 @@ export function ParameterControls({
                   inputMin={config.params.groundHeightM}
                   inputMax={1000}
                   step={0.5}
-                  onPreview={(v) => patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, false)}
-                  onCommit={(v) => patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, true)}
-                />
-
-                <NumericSliderField
-                  id="proj-x0"
-                  label="Initial Horizontal Position"
-                  symbol="x₀"
-                  unit="m"
-                  value={body.x0M}
-                  sliderMin={-25}
-                  sliderMax={50}
-                  inputMin={-500}
-                  inputMax={500}
-                  step={0.5}
-                  onPreview={(v) => patchBody({ x0M: v }, false)}
-                  onCommit={(v) => patchBody({ x0M: v }, true)}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['y0:'])}
+                  onPreview={(v) =>
+                    patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, false)
+                  }
+                  onCommit={(v) =>
+                    patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, true)
+                  }
                 />
 
                 <NumericSliderField
@@ -512,8 +558,25 @@ export function ParameterControls({
                   inputMin={0.01}
                   inputMax={5000}
                   step={0.1}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['mass:'])}
                   onPreview={(v) => patchBody({ massKg: v }, false)}
                   onCommit={(v) => patchBody({ massKg: v }, true)}
+                />
+
+                <NumericSliderField
+                  id="proj-x0"
+                  label="Horiz. Origin"
+                  symbol="x₀"
+                  unit="m"
+                  value={body.x0M}
+                  sliderMin={-25}
+                  sliderMax={50}
+                  inputMin={-500}
+                  inputMax={500}
+                  step={0.5}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['x0:'])}
+                  onPreview={(v) => patchBody({ x0M: v }, false)}
+                  onCommit={(v) => patchBody({ x0M: v }, true)}
                 />
 
                 {config.params.dragRegime === 'quadratic_air_drag' && (
@@ -529,12 +592,13 @@ export function ParameterControls({
                       inputMin={0.005}
                       inputMax={5}
                       step={0.01}
+                      highlighted={matchesChangedToken(changedParameterSummary, ['radius:'])}
                       onPreview={(v) => patchBody({ radiusM: v }, false)}
                       onCommit={(v) => patchBody({ radiusM: v }, true)}
                     />
                     <NumericSliderField
                       id="proj-cd"
-                      label="Drag Coefficient"
+                      label="Drag Coeff"
                       symbol="C_d"
                       unit="—"
                       value={body.dragCoeff ?? 0.47}
@@ -543,6 +607,7 @@ export function ParameterControls({
                       inputMin={0.05}
                       inputMax={2.5}
                       step={0.01}
+                      highlighted={matchesChangedToken(changedParameterSummary, ['Cd:'])}
                       onPreview={(v) => patchBody({ dragCoeff: v }, false)}
                       onCommit={(v) => patchBody({ dragCoeff: v }, true)}
                     />
@@ -579,6 +644,7 @@ export function ParameterControls({
                   inputMin={0.005}
                   inputMax={5000}
                   step={0.05}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['mass:'])}
                   onPreview={(v) => patchBody({ massKg: v }, false)}
                   onCommit={(v) => patchBody({ massKg: v }, true)}
                 />
@@ -593,12 +659,17 @@ export function ParameterControls({
                   inputMin={config.params.groundHeightM}
                   inputMax={1000}
                   step={0.5}
-                  onPreview={(v) => patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, false)}
-                  onCommit={(v) => patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, true)}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['y0:'])}
+                  onPreview={(v) =>
+                    patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, false)
+                  }
+                  onCommit={(v) =>
+                    patchBody({ y0M: Math.max(config.params.groundHeightM, v) }, true)
+                  }
                 />
                 <NumericSliderField
                   id="ff-vy0"
-                  label="Initial Vertical Velocity"
+                  label="Initial v_y"
                   symbol="v_y0"
                   unit="m/s"
                   value={body.vy0MpS}
@@ -607,26 +678,13 @@ export function ParameterControls({
                   inputMin={-250}
                   inputMax={250}
                   step={0.5}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['vy0:'])}
                   onPreview={(v) => patchBody({ vy0MpS: v }, false)}
                   onCommit={(v) => patchBody({ vy0MpS: v }, true)}
                 />
                 <NumericSliderField
-                  id="ff-x0"
-                  label="Horizontal Position"
-                  symbol="x₀"
-                  unit="m"
-                  value={body.x0M}
-                  sliderMin={-15}
-                  sliderMax={15}
-                  inputMin={-500}
-                  inputMax={500}
-                  step={0.5}
-                  onPreview={(v) => patchBody({ x0M: v }, false)}
-                  onCommit={(v) => patchBody({ x0M: v }, true)}
-                />
-                <NumericSliderField
                   id="ff-radius"
-                  label="Sphere Radius"
+                  label="Radius"
                   symbol="r"
                   unit="m"
                   value={body.radiusM}
@@ -635,12 +693,13 @@ export function ParameterControls({
                   inputMin={0.005}
                   inputMax={5}
                   step={0.01}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['radius:'])}
                   onPreview={(v) => patchBody({ radiusM: v }, false)}
                   onCommit={(v) => patchBody({ radiusM: v }, true)}
                 />
                 <NumericSliderField
                   id="ff-cd"
-                  label="Drag Coefficient"
+                  label="Drag Coeff"
                   symbol="C_d"
                   unit="—"
                   value={body.dragCoeff}
@@ -649,6 +708,7 @@ export function ParameterControls({
                   inputMin={0.05}
                   inputMax={2.5}
                   step={0.01}
+                  highlighted={matchesChangedToken(changedParameterSummary, ['Cd:'])}
                   onPreview={(v) => patchBody({ dragCoeff: v }, false)}
                   onCommit={(v) => patchBody({ dragCoeff: v }, true)}
                 />
@@ -658,10 +718,9 @@ export function ParameterControls({
         )}
       </section>
 
-      {/* Environment & Medium Controls */}
-      <section className="panel-card" aria-label="Environment & Field Parameters">
+      <section className="panel-card" aria-label="Environment & Gravity">
         <div className="panel-card-header">
-          <h3 className="panel-heading">Environment &amp; Gravity</h3>
+          <h3 className="panel-heading">Environment</h3>
         </div>
 
         <div className="gravity-presets tabular" role="group" aria-label="Celestial Gravity Presets">
@@ -683,7 +742,7 @@ export function ParameterControls({
         <div className="param-fields-group">
           <NumericSliderField
             id="env-gravity"
-            label="Gravitational Accel."
+            label="Gravity"
             symbol="g"
             unit="m/s²"
             value={config.params.gravityMpS2}
@@ -692,13 +751,14 @@ export function ParameterControls({
             inputMin={0.1}
             inputMax={100}
             step={0.05}
+            highlighted={matchesChangedToken(changedParameterSummary, ['g:'])}
             onPreview={(v) => updateGravity(v, false)}
             onCommit={(v) => updateGravity(v, true)}
           />
 
           <NumericSliderField
             id="env-ground"
-            label="Ground Elevation"
+            label="Ground"
             symbol="y_g"
             unit="m"
             value={config.params.groundHeightM}
@@ -707,19 +767,20 @@ export function ParameterControls({
             inputMin={-50}
             inputMax={500}
             step={0.5}
+            highlighted={matchesChangedToken(changedParameterSummary, ['y_ground:'])}
             onPreview={(v) => updateGroundHeight(v, false)}
             onCommit={(v) => updateGroundHeight(v, true)}
           />
 
           <div className="drag-regime-box">
-            <span className="param-label">Aerodynamic Regime</span>
+            <span className="param-label">Medium</span>
             <div className="mode-Segmented tabular" role="group" aria-label="Aerodynamic Drag Regime">
               <button
                 type="button"
                 className={`seg-btn ${config.params.dragRegime === 'vacuum' ? 'active' : ''}`}
                 onClick={() => updateDragRegime('vacuum')}
               >
-                Ideal Vacuum
+                Vacuum
               </button>
               <button
                 type="button"
@@ -728,7 +789,7 @@ export function ParameterControls({
                 }`}
                 onClick={() => updateDragRegime('quadratic_air_drag')}
               >
-                Quadratic Air Drag
+                Air Drag
               </button>
             </div>
           </div>
@@ -745,6 +806,7 @@ export function ParameterControls({
               inputMin={0}
               inputMax={20}
               step={0.025}
+              highlighted={matchesChangedToken(changedParameterSummary, ['airDensity:'])}
               onPreview={(v) => updateAirDensity(v, false)}
               onCommit={(v) => updateAirDensity(v, true)}
             />

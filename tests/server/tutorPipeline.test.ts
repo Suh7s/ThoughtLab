@@ -239,6 +239,32 @@ describe('Gemini Tutor Pipeline, Two-Step Grounding & All 7 Actions', () => {
     expect(body.explanation).toContain('Moon gravity (1.62 m/s^2)');
   });
 
+  it('preserves explicit launch inputs when the model returns defaults and an oversized title', async () => {
+    const app = createApp({
+      config: loadServerConfig({ NODE_ENV: 'test', GEMINI_API_KEY: 'test-key' }, { dotEnvPath: false }),
+      genaiClient: {
+        async generateContent() {
+          return { text: JSON.stringify({
+            actionType: 'UPDATE_EXPERIMENT', explanation: 'Configuring the launch.',
+            proposedExperiment: {
+              title: 'Long title '.repeat(20),
+              params: { dragRegime: 'vacuum', objects: [{ launchSpeedMpS: 20, y0M: 12 }] },
+            },
+          }) };
+        },
+      },
+    });
+    const res = await sendHttpRequest(app, {
+      method: 'POST', path: '/api/tutor/turn', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(createBaseTextRequest({ message: 'Launch a ball at 37 m/s from 12 m with air drag enabled.' })),
+    });
+    const body = res.json<TutorResponse>();
+    expect(body.action.type).toBe('UPDATE_EXPERIMENT');
+    expect(body.authoritativeConfig.title.length).toBeLessThanOrEqual(120);
+    expect(body.authoritativeMeasurements.dragRegime).toBe('quadratic_air_drag');
+    expect(body.authoritativeMeasurements.objectSummaries[0]?.launchSpeedMpS).toBeCloseTo(37);
+  });
+
   it('uses a single Gemini call for EXPLAIN and parameter_change (including before/after diff)', async () => {
     const calls: GenerateContentParameters[] = [];
     const mockClient: GenAIModelsClient = {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   ExperimentTrajectoryData,
   MotionPhase,
@@ -9,8 +9,12 @@ import type {
 import { createWorldViewport } from '../visualization/viewport';
 import {
   OBJECT_COLOR_PALETTE,
+  REFERENCE_TRAJECTORY_COLOR,
+  VECTOR_COLORS,
   buildRenderedVectorArrows,
   computeDistinctVectorScales,
+  resolveNonOverlappingLabels,
+  type VectorMarkerShape,
 } from '../visualization/vectorScaling';
 
 export interface PhysicsStageProps {
@@ -42,8 +46,67 @@ function formatPhaseBadge(phase: MotionPhase): {
     case 'impact_instant':
       return { label: 'IMPACT INSTANT', className: 'phase-badge phase-impact' };
     case 'landed_stopped':
-      return { label: 'LANDED · STOPPED AT GROUND', className: 'phase-badge phase-landed' };
+      return { label: 'LANDED · AT REST', className: 'phase-badge phase-landed' };
   }
+}
+
+function renderArrowMarker(
+  endU: number,
+  endV: number,
+  du: number,
+  dv: number,
+  shape: VectorMarkerShape,
+  colorHex: string,
+  small = false,
+) {
+  const angleRad = Math.atan2(dv, du);
+  const headLen = small ? 6.5 : 8.5;
+
+  if (shape === 'open_chevron') {
+    const spread = 0.52;
+    const x1 = endU - headLen * Math.cos(angleRad - spread);
+    const y1 = endV - headLen * Math.sin(angleRad - spread);
+    const x2 = endU - headLen * Math.cos(angleRad + spread);
+    const y2 = endV - headLen * Math.sin(angleRad + spread);
+    return (
+      <polyline
+        points={`${x1.toFixed(1)},${y1.toFixed(1)} ${endU.toFixed(1)},${endV.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`}
+        fill="none"
+        stroke={colorHex}
+        strokeWidth={small ? '1.6' : '2.1'}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    );
+  }
+
+  if (shape === 'diamond') {
+    const half = small ? 4.2 : 5.2;
+    const ux = Math.cos(angleRad);
+    const uy = Math.sin(angleRad);
+    const px = -uy;
+    const py = ux;
+    const cx = endU - ux * half;
+    const cy = endV - uy * half;
+    const p1 = `${endU.toFixed(1)},${endV.toFixed(1)}`;
+    const p2 = `${(cx + px * half * 0.68).toFixed(1)},${(cy + py * half * 0.68).toFixed(1)}`;
+    const p3 = `${(endU - ux * half * 2).toFixed(1)},${(endV - uy * half * 2).toFixed(1)}`;
+    const p4 = `${(cx - px * half * 0.68).toFixed(1)},${(cy - py * half * 0.68).toFixed(1)}`;
+    return <polygon points={`${p1} ${p2} ${p3} ${p4}`} fill={colorHex} />;
+  }
+
+  // filled_triangle (Forces)
+  const spread = 0.45;
+  const x1 = endU - headLen * Math.cos(angleRad - spread);
+  const y1 = endV - headLen * Math.sin(angleRad - spread);
+  const x2 = endU - headLen * Math.cos(angleRad + spread);
+  const y2 = endV - headLen * Math.sin(angleRad + spread);
+  return (
+    <polygon
+      points={`${endU.toFixed(1)},${endV.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`}
+      fill={colorHex}
+    />
+  );
 }
 
 export function PhysicsStage({
@@ -62,9 +125,12 @@ export function PhysicsStage({
   onScrubTime,
   onPatchVisualization,
 }: PhysicsStageProps) {
+  const [zoomFactor, setZoomFactor] = useState(1);
+  const [showFbdInset, setShowFbdInset] = useState(true);
+
   const viewport = useMemo(
-    () => createWorldViewport(measurements.worldBounds, 920, 460),
-    [measurements.worldBounds],
+    () => createWorldViewport(measurements.worldBounds, 860, 446, zoomFactor),
+    [measurements.worldBounds, zoomFactor],
   );
 
   const vectorScales = useMemo(
@@ -86,7 +152,8 @@ export function PhysicsStage({
   }, [measurements.objectSummaries]);
 
   const totalDuration = Math.max(0, measurements.totalDurationSec);
-  const clampedTime = totalDuration > 0 ? Math.min(simulationTimeSec, totalDuration) : simulationTimeSec;
+  const clampedTime =
+    totalDuration > 0 ? Math.min(simulationTimeSec, totalDuration) : simulationTimeSec;
 
   const focusedObject =
     measurements.objects.find((o) => o.objectId === selectedObjectId) ?? measurements.objects[0];
@@ -111,7 +178,6 @@ export function PhysicsStage({
           activePts.push(formatted);
         }
       }
-      // Always append exact instantaneous object coordinate so active trail meets center of mass cleanly
       const currentScreen = viewport.worldToScreen(obj.positionM.x, obj.positionM.y);
       activePts.push(`${currentScreen.u.toFixed(1)},${currentScreen.v.toFixed(1)}`);
 
@@ -130,7 +196,7 @@ export function PhysicsStage({
     clampedTime,
   ]);
 
-  // Optional previous committed trajectory ghost path for immediate before/after visual comparison
+  // Previous committed reference trajectory in muted gray dashed (#64748B)
   const ghostPaths = useMemo(() => {
     if (
       !visualization.showTrajectoryTrail ||
@@ -156,69 +222,196 @@ export function PhysicsStage({
     });
   }, [visualization.showTrajectoryTrail, previousTrajectory, viewport]);
 
+  // FBD Inset box coordinates (top-right inside plot area)
+  const fbdBox = useMemo(() => {
+    const width = 166;
+    const height = 136;
+    const x = viewport.padLeft + viewport.plotWidth - width - 10;
+    const y = viewport.padTop + 10;
+    return { x, y, width, height };
+  }, [viewport.padLeft, viewport.plotWidth, viewport.padTop]);
+
+  // Deterministic non-overlapping placement for vector & body labels
+  const placedVectorLabels = useMemo(() => {
+    const occupied: { x: number; y: number; width: number; height: number }[] = [
+      // Reserve coordinate triad + scale bar top-left
+      { x: viewport.padLeft + 6, y: viewport.padTop + 4, width: 130, height: 52 },
+    ];
+    if (showFbdInset) {
+      occupied.push(fbdBox);
+    }
+    // Reserve body circles + body title tags
+    for (const obj of measurements.objects) {
+      const sp = viewport.worldToScreen(obj.positionM.x, obj.positionM.y);
+      occupied.push({ x: sp.u - 16, y: sp.v - 28, width: 138, height: 34 });
+    }
+
+    const candidates = renderedArrows.map((arrow) => {
+      const anchor = viewport.worldToScreen(arrow.vector.origin.x, arrow.vector.origin.y);
+      const endU = anchor.u + arrow.lateralOffsetPx + arrow.pixelDelta.du;
+      const endV = anchor.v + arrow.pixelDelta.dv;
+
+      let preferredDx = 8;
+      let preferredDy = 0;
+      if (arrow.vector.category === 'acceleration') {
+        preferredDx = -10;
+        preferredDy = -16;
+      } else if (arrow.vector.category === 'gravity_force') {
+        preferredDx = -8;
+        preferredDy = 14;
+      } else if (arrow.vector.category === 'net_force') {
+        preferredDx = 10;
+        preferredDy = 12;
+      } else if (arrow.vector.category === 'velocity_component_y') {
+        preferredDx = -8;
+        preferredDy = -8;
+      } else if (arrow.vector.category === 'velocity_component_x') {
+        preferredDx = 8;
+        preferredDy = -12;
+      } else {
+        preferredDx = arrow.pixelDelta.du >= 0 ? 8 : -8;
+        preferredDy = arrow.pixelDelta.dv <= 0 ? -8 : 8;
+      }
+
+      const text = arrow.isClamped ? `${arrow.formattedLabel} (cap)` : arrow.formattedLabel;
+      return {
+        id: arrow.vector.id,
+        text,
+        colorHex: arrow.colorHex,
+        tipX: endU,
+        tipY: endV,
+        preferredDx,
+        preferredDy,
+      };
+    });
+
+    return resolveNonOverlappingLabels(
+      candidates,
+      {
+        minX: viewport.padLeft,
+        maxX: viewport.padLeft + viewport.plotWidth,
+        minY: viewport.padTop,
+        maxY: viewport.padTop + viewport.plotHeight,
+      },
+      occupied,
+    );
+  }, [renderedArrows, viewport, measurements.objects, showFbdInset, fbdBox]);
+
   const clipId = 'stage-world-clip';
 
   return (
     <div className="stage-card">
-      {/* Stage Top Status Bar */}
+      {/* Stage Top Status Bar + Zoom Controls */}
       <div className="stage-header-bar">
         <div className="stage-title-cluster">
           <h2 className="stage-scenario-title">{title}</h2>
           <div className="stage-meta-pills tabular">
+            <span className="meta-pill">g = {measurements.gravityMpS2.toFixed(2)} m/s²</span>
             <span className="meta-pill">
-              g = {measurements.gravityMpS2.toFixed(2)} m/s²
-            </span>
-            <span className="meta-pill">
-              {measurements.dragRegime === 'vacuum'
-                ? 'Ideal Vacuum (F_d = 0)'
-                : 'Quadratic Air Drag'}
-            </span>
-            <span className="meta-pill">
-              y_ground = {measurements.groundHeightM.toFixed(1)} m
+              {measurements.dragRegime === 'vacuum' ? 'Vacuum (F_d = 0)' : 'Quadratic Air Drag'}
             </span>
           </div>
         </div>
 
-        <div className="stage-phase-cluster tabular">
+        <div className="stage-right-cluster tabular">
           {focusedPhase && focusedObject && (
             <span className={focusedPhase.className} title="Active physical motion phase">
               {focusedPhase.label}
             </span>
           )}
           {focusedObject?.motionPhase === 'landed_stopped' && focusedSummary && (
-            <span className="impact-readout-pill" title="Pre-impact speed immediately prior to ground contact">
-              Pre-impact |v| = {focusedSummary.impactSpeedMpS.toFixed(2)} m/s
+            <span
+              className="impact-readout-pill"
+              title="Pre-impact speed immediately prior to ground contact"
+            >
+              v_impact = {focusedSummary.impactSpeedMpS.toFixed(2)} m/s
             </span>
           )}
+
+          {/* Zoom Controls */}
+          <div className="zoom-control-group" role="group" aria-label="Canvas Zoom Controls">
+            <button
+              type="button"
+              className="zoom-btn"
+              onClick={() =>
+                setZoomFactor((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))
+              }
+              title="Zoom out"
+              aria-label="Zoom out"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className={`zoom-btn zoom-fit ${Math.abs(zoomFactor - 1) < 0.02 ? 'active' : ''}`}
+              onClick={() => setZoomFactor(1)}
+              title="Reset to 1:1 auto-fit framing"
+            >
+              {Math.abs(zoomFactor - 1) < 0.02 ? '1:1 Fit' : `${zoomFactor.toFixed(1)}×`}
+            </button>
+            <button
+              type="button"
+              className="zoom-btn"
+              onClick={() =>
+                setZoomFactor((z) => Math.min(2.6, Number((z * 1.25).toFixed(2))))
+              }
+              title="Zoom in"
+              aria-label="Zoom in"
+            >
+              +
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Vector Legend, Visual Scale Disclosure & Layer Toggles */}
+      {/* Semantic Vector Legend (Color + Line/Head Style), Scale Disclosure & Toggles */}
       <div className="vector-toolbar">
         <div className="vector-toggles" role="group" aria-label="Visualization Overlays">
+          <button
+            type="button"
+            className={`toggle-chip ${visualization.showForceVectors ? 'active' : ''}`}
+            onClick={() =>
+              onPatchVisualization({ showForceVectors: !visualization.showForceVectors })
+            }
+            title="Coral/Red solid shaft with filled triangle arrowhead"
+          >
+            <span className="legend-glyph" style={{ color: VECTOR_COLORS.gravity_force }}>
+              ━━▶
+            </span>
+            Force F (N)
+          </button>
+
           <button
             type="button"
             className={`toggle-chip ${visualization.showVelocityVectors ? 'active' : ''}`}
             onClick={() =>
               onPatchVisualization({ showVelocityVectors: !visualization.showVelocityVectors })
             }
+            title="Green solid shaft with open chevron arrowhead"
           >
-            <span className="swatch-dot" style={{ background: '#38BDF8' }} />
+            <span className="legend-glyph" style={{ color: VECTOR_COLORS.velocity }}>
+              ━━❯
+            </span>
             Velocity v (m/s)
           </button>
 
           <button
             type="button"
             className={`toggle-chip ${
-              visualization.showVelocityVectors && visualization.showVectorComponents ? 'active' : ''
+              visualization.showVelocityVectors && visualization.showVectorComponents
+                ? 'active'
+                : ''
             }`}
             disabled={!visualization.showVelocityVectors}
             onClick={() =>
               onPatchVisualization({ showVectorComponents: !visualization.showVectorComponents })
             }
+            title="Orthogonal dashed velocity components v_x and v_y"
           >
-            <span className="swatch-dash" style={{ borderColor: '#38BDF8' }} />
-            Components v_x, v_y
+            <span className="legend-glyph" style={{ color: VECTOR_COLORS.velocity_component_x }}>
+              ╌╌❯
+            </span>
+            v_x, v_y
           </button>
 
           <button
@@ -229,21 +422,12 @@ export function PhysicsStage({
                 showAccelerationVectors: !visualization.showAccelerationVectors,
               })
             }
+            title="Purple dash-dot shaft with diamond marker"
           >
-            <span className="swatch-dot" style={{ background: '#F59E0B' }} />
+            <span className="legend-glyph" style={{ color: VECTOR_COLORS.acceleration }}>
+              ─·◆
+            </span>
             Accel a (m/s²)
-          </button>
-
-          <button
-            type="button"
-            className={`toggle-chip ${visualization.showForceVectors ? 'active' : ''}`}
-            onClick={() =>
-              onPatchVisualization({ showForceVectors: !visualization.showForceVectors })
-            }
-          >
-            <span className="swatch-dot" style={{ background: '#FB7185' }} />
-            <span className="swatch-dot" style={{ background: '#10B981' }} />
-            Forces F_g, F_net (N)
           </button>
 
           <button
@@ -253,7 +437,17 @@ export function PhysicsStage({
               onPatchVisualization({ showTrajectoryTrail: !visualization.showTrajectoryTrail })
             }
           >
+            <span className="swatch-dot" style={{ background: '#3B82F6' }} />
             Trails
+          </button>
+
+          <button
+            type="button"
+            className={`toggle-chip ${showFbdInset ? 'active' : ''}`}
+            onClick={() => setShowFbdInset((v) => !v)}
+            title="Toggle isolated point-mass Free-Body Diagram schematic inset"
+          >
+            FBD Inset
           </button>
 
           <button
@@ -267,19 +461,19 @@ export function PhysicsStage({
 
         <div
           className="scale-disclosure tabular"
-          title="Velocity (m/s), Acceleration (m/s^2), and Force (N) have incompatible SI dimensions and use distinct visual normalization scales."
+          title="Velocity (m/s), Acceleration (m/s^2), and Force (N) use strictly separate SI normalization scales."
         >
           {vectorScales.disclosureSummary}
         </div>
       </div>
 
-      {/* Crisp Scientific SVG Stage */}
+      {/* Crisp Scientific SVG Canvas (#0A111C) */}
       <div className="svg-stage-container">
         <svg
           viewBox={`0 0 ${viewport.svgWidth} ${viewport.svgHeight}`}
           className="physics-stage-svg"
           role="img"
-          aria-label={`2D Physics Stage for ${title}`}
+          aria-label={`2D Scientific Simulation Stage for ${title}`}
         >
           <defs>
             <clipPath id={clipId}>
@@ -302,20 +496,20 @@ export function PhysicsStage({
                 y1="0"
                 x2="0"
                 y2="12"
-                stroke="rgba(148, 163, 184, 0.14)"
-                strokeWidth="2"
+                stroke="rgba(148, 163, 184, 0.11)"
+                strokeWidth="1.5"
               />
             </pattern>
           </defs>
 
-          {/* Plot Background */}
+          {/* Scientific Plot Frame */}
           <rect
             x={viewport.padLeft}
             y={viewport.padTop}
             width={viewport.plotWidth}
             height={viewport.plotHeight}
-            fill="#0B101B"
-            stroke="rgba(148, 163, 184, 0.2)"
+            fill="#0A111C"
+            stroke="rgba(148, 163, 184, 0.22)"
             strokeWidth="1"
           />
 
@@ -357,7 +551,7 @@ export function PhysicsStage({
                 );
               })}
 
-            {/* Subterranean Ground Region & Explicit Ground Line y = groundHeightM */}
+            {/* Subterranean Ground Region & Explicit Ground Plane y = groundHeightM */}
             {viewport.groundScreenV < viewport.padTop + viewport.plotHeight && (
               <rect
                 x={viewport.padLeft}
@@ -379,29 +573,33 @@ export function PhysicsStage({
               strokeWidth="1.75"
             />
             <text
-              x={viewport.padLeft + viewport.plotWidth - 8}
-              y={viewport.groundScreenV - 6}
+              x={viewport.padLeft + viewport.plotWidth - 10}
+              y={Math.min(
+                viewport.padTop + viewport.plotHeight - 8,
+                viewport.groundScreenV + 30,
+              )}
               textAnchor="end"
-              fill="#94A3B8"
-              fontSize="10.5"
+              fill="#9AA6B8"
+              fontSize="9.8"
               fontFamily="var(--font-mono)"
             >
-              ground y = {measurements.groundHeightM.toFixed(1)} m
+              y_ground = {measurements.groundHeightM.toFixed(1)} m
             </text>
 
-            {/* Previous Committed Trajectory Ghost Overlay (Before/After Comparison) */}
+            {/* Reference / Previous Committed Trajectory (#64748B Muted Gray Dashed) */}
             {ghostPaths.map((gp) => (
               <polyline
                 key={`ghost-${gp.objectId}`}
                 points={gp.points}
                 fill="none"
-                stroke="rgba(148, 163, 184, 0.28)"
-                strokeWidth="1.5"
-                strokeDasharray="5 5"
+                stroke={REFERENCE_TRAJECTORY_COLOR}
+                strokeOpacity="0.68"
+                strokeWidth="1.7"
+                strokeDasharray="6 4"
               />
             ))}
 
-            {/* Predicted + Active Trajectory Trails */}
+            {/* Predicted + Active Trajectory Trails (Blue #3B82F6 primary + distinct multi-body dash) */}
             {objectPaths.map((path) => {
               const palette = OBJECT_COLOR_PALETTE[path.colorToken];
               return (
@@ -410,7 +608,7 @@ export function PhysicsStage({
                     points={path.fullPoints}
                     fill="none"
                     stroke={palette.trail}
-                    strokeOpacity="0.26"
+                    strokeOpacity="0.28"
                     strokeWidth="1.5"
                     strokeDasharray="3 4"
                   />
@@ -418,7 +616,8 @@ export function PhysicsStage({
                     points={path.activePoints}
                     fill="none"
                     stroke={palette.trail}
-                    strokeWidth="2.4"
+                    strokeWidth="2.5"
+                    strokeDasharray={palette.trailDash}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
@@ -428,17 +627,13 @@ export function PhysicsStage({
 
             {/* Apex & Ground Impact / Range Markers per Object */}
             {measurements.objectSummaries.map((summary, idx) => {
-              const objState = measurements.objects.find(
-                (o) => o.objectId === summary.objectId,
-              );
-              const palette =
-                OBJECT_COLOR_PALETTE[objState?.colorToken ?? 'primary'];
+              const objState = measurements.objects.find((o) => o.objectId === summary.objectId);
+              const palette = OBJECT_COLOR_PALETTE[objState?.colorToken ?? 'primary'];
               const impactScreen = viewport.worldToScreen(
                 summary.impactPositionM.x,
                 summary.impactPositionM.y,
               );
 
-              // Find apex sample x coordinate from trajectory samples if available
               let apexX = summary.initialPositionM.x;
               if (trajectory.samples.length > 0) {
                 let bestDt = Infinity;
@@ -458,22 +653,23 @@ export function PhysicsStage({
                   summary.initialVelocityMpS.x * summary.apexTimeSec;
               }
               const apexScreen = viewport.worldToScreen(apexX, summary.maxHeightM);
-              const showApex = summary.maxElevationAboveGroundM > 0.25 && summary.apexTimeSec > 0.02;
+              const showApex =
+                summary.maxElevationAboveGroundM > 0.35 && summary.apexTimeSec > 0.04;
 
               return (
                 <g key={`markers-${summary.objectId}`}>
                   {showApex && (
                     <g transform={`translate(${apexScreen.u}, ${apexScreen.v})`}>
-                      <circle r="3.2" fill="none" stroke={palette.stroke} strokeWidth="1.4" />
+                      <circle r="3.4" fill="#0A111C" stroke={palette.stroke} strokeWidth="1.5" />
                       <text
                         x="0"
-                        y={-8 - idx * 12}
+                        y={-8 - idx * 13}
                         textAnchor="middle"
                         fill={palette.stroke}
-                        fontSize="10"
+                        fontSize="9.8"
                         fontFamily="var(--font-mono)"
                       >
-                        apex y={summary.maxHeightM.toFixed(2)} m
+                        apex {summary.maxHeightM.toFixed(2)} m
                       </text>
                     </g>
                   )}
@@ -481,31 +677,31 @@ export function PhysicsStage({
                   {/* Ground Impact Marker */}
                   <g transform={`translate(${impactScreen.u}, ${impactScreen.v})`}>
                     <line
-                      x1="-4.5"
-                      y1="-4.5"
-                      x2="4.5"
-                      y2="4.5"
+                      x1="-4"
+                      y1="-4"
+                      x2="4"
+                      y2="4"
                       stroke={palette.stroke}
                       strokeWidth="1.6"
                     />
                     <line
-                      x1="-4.5"
-                      y1="4.5"
-                      x2="4.5"
-                      y2="-4.5"
+                      x1="-4"
+                      y1="4"
+                      x2="4"
+                      y2="-4"
                       stroke={palette.stroke}
                       strokeWidth="1.6"
                     />
-                    {Math.abs(summary.horizontalRangeM) > 0.2 && (
+                    {Math.abs(summary.horizontalRangeM) > 0.35 && (
                       <text
                         x="0"
-                        y={14 + idx * 11}
+                        y={14 + idx * 12}
                         textAnchor="middle"
                         fill="#CBD5E1"
-                        fontSize="10"
+                        fontSize="9.8"
                         fontFamily="var(--font-mono)"
                       >
-                        x={summary.impactPositionM.x.toFixed(2)} m ({summary.impactTimeSec.toFixed(2)} s)
+                        Δx={summary.horizontalRangeM.toFixed(2)} m ({summary.impactTimeSec.toFixed(2)} s)
                       </text>
                     )}
                   </g>
@@ -514,13 +710,13 @@ export function PhysicsStage({
             })}
 
             {/* Physical Bodies */}
-            {measurements.objects.map((obj) => {
+            {measurements.objects.map((obj, idx) => {
               const palette = OBJECT_COLOR_PALETTE[obj.colorToken];
               const screenPos = viewport.worldToScreen(obj.positionM.x, obj.positionM.y);
               const isSelected = obj.objectId === (focusedObject?.objectId ?? selectedObjectId);
               const pixelRadius = Math.max(
                 7,
-                Math.min(16, obj.radiusM * viewport.pxPerMeter * 0.9 + 7),
+                Math.min(15, obj.radiusM * viewport.pxPerMeter * 0.85 + 6.5),
               );
 
               return (
@@ -532,10 +728,10 @@ export function PhysicsStage({
                 >
                   {isSelected && (
                     <circle
-                      r={pixelRadius + 5}
+                      r={pixelRadius + 4.5}
                       fill="none"
                       stroke={palette.stroke}
-                      strokeOpacity="0.55"
+                      strokeOpacity="0.6"
                       strokeWidth="1.4"
                       strokeDasharray={obj.motionPhase === 'landed_stopped' ? '2 2' : undefined}
                     />
@@ -547,13 +743,12 @@ export function PhysicsStage({
                     stroke={palette.stroke}
                     strokeWidth="1.8"
                   />
-                  {/* Center-of-mass crosshair dot */}
-                  <circle r="2" fill="#0A0E17" />
+                  <circle r="2" fill="#0A111C" />
                   <text
                     x={pixelRadius + 6}
-                    y={-pixelRadius - 2}
-                    fill="#F1F5F9"
-                    fontSize="11"
+                    y={-pixelRadius - 3 - (idx % 2) * 11}
+                    fill="#F4F7FB"
+                    fontSize="10.5"
                     fontWeight="600"
                   >
                     {obj.label} ({obj.massKg} kg)
@@ -562,8 +757,8 @@ export function PhysicsStage({
               );
             })}
 
-            {/* Authoritative Scaled Vector Arrows */}
-            {renderedArrows.map((arrow, idx) => {
+            {/* Authoritative Vector Shafts + Distinct Non-Color Arrowheads */}
+            {renderedArrows.map((arrow) => {
               const anchor = viewport.worldToScreen(
                 arrow.vector.origin.x,
                 arrow.vector.origin.y,
@@ -573,30 +768,8 @@ export function PhysicsStage({
               const endU = startU + arrow.pixelDelta.du;
               const endV = startV + arrow.pixelDelta.dv;
 
-              // Compute arrowhead polygon at (endU, endV)
-              const angleRad = Math.atan2(arrow.pixelDelta.dv, arrow.pixelDelta.du);
-              const headLen = arrow.dashed ? 6.5 : 8.5;
-              const headAngle = 0.46;
-              const x1 = endU - headLen * Math.cos(angleRad - headAngle);
-              const y1 = endV - headLen * Math.sin(angleRad - headAngle);
-              const x2 = endU - headLen * Math.cos(angleRad + headAngle);
-              const y2 = endV - headLen * Math.sin(angleRad + headAngle);
-
-              // Position vector text label cleanly near tip without colliding
-              const labelOffsetU = Math.cos(angleRad) * 8 + (arrow.lateralOffsetPx > 0 ? 6 : arrow.lateralOffsetPx < 0 ? -6 : 0);
-              const labelOffsetV = Math.sin(angleRad) * 8 + (idx % 2 === 0 ? -3 : 9);
-              const textAnchor =
-                arrow.pixelDelta.du > 8
-                  ? 'start'
-                  : arrow.pixelDelta.du < -8
-                    ? 'end'
-                    : arrow.lateralOffsetPx < 0
-                      ? 'end'
-                      : 'start';
-
               return (
-                <g key={arrow.vector.id}>
-                  {/* Subtle connector tick when laterally offset from center of mass */}
+                <g key={`shaft-${arrow.vector.id}`}>
                   {arrow.lateralOffsetPx !== 0 && (
                     <line
                       x1={anchor.u}
@@ -614,29 +787,208 @@ export function PhysicsStage({
                     x2={endU}
                     y2={endV}
                     stroke={arrow.colorHex}
-                    strokeWidth={arrow.dashed ? '1.6' : '2.3'}
-                    strokeDasharray={arrow.dashed ? '4 3' : undefined}
+                    strokeWidth={arrow.semanticTag === 'F' ? '2.5' : arrow.dashed ? '1.7' : '2.2'}
+                    strokeDasharray={arrow.strokeDasharray}
                     strokeLinecap="round"
                   />
-                  <polygon
-                    points={`${endU.toFixed(1)},${endV.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`}
-                    fill={arrow.colorHex}
-                  />
-                  <text
-                    x={endU + labelOffsetU}
-                    y={endV + labelOffsetV}
-                    textAnchor={textAnchor}
-                    fill={arrow.colorHex}
-                    fontSize="10.2"
-                    fontFamily="var(--font-mono)"
-                    fontWeight="500"
-                  >
-                    {arrow.formattedLabel}
-                    {arrow.isClamped ? ' (cap)' : ''}
-                  </text>
+                  {renderArrowMarker(
+                    endU,
+                    endV,
+                    arrow.pixelDelta.du,
+                    arrow.pixelDelta.dv,
+                    arrow.markerShape,
+                    arrow.colorHex,
+                    arrow.dashed && arrow.semanticTag === 'v',
+                  )}
                 </g>
               );
             })}
+
+            {/* Collision-Resolved Vector Value Pills */}
+            {placedVectorLabels.map((lbl) => (
+              <g key={`lbl-${lbl.id}`}>
+                <rect
+                  x={lbl.x}
+                  y={lbl.y}
+                  width={lbl.width}
+                  height={lbl.height}
+                  rx="3"
+                  fill="rgba(10, 17, 28, 0.88)"
+                  stroke="rgba(148, 163, 184, 0.22)"
+                  strokeWidth="0.8"
+                />
+                <text
+                  x={lbl.x + 5}
+                  y={lbl.y + 11.5}
+                  fill={lbl.colorHex}
+                  fontSize="9.8"
+                  fontFamily="var(--font-mono)"
+                  fontWeight="500"
+                >
+                  {lbl.text}
+                </text>
+              </g>
+            ))}
+
+            {/* Toggleable Schematic Free-Body Diagram (FBD) Inset */}
+            {showFbdInset && focusedObject && (
+              <g transform={`translate(${fbdBox.x}, ${fbdBox.y})`}>
+                <rect
+                  x="0"
+                  y="0"
+                  width={fbdBox.width}
+                  height={fbdBox.height}
+                  rx="4"
+                  fill="rgba(18, 25, 35, 0.94)"
+                  stroke="rgba(148, 163, 184, 0.28)"
+                  strokeWidth="1"
+                />
+                <text
+                  x="8"
+                  y="14"
+                  fill="#9AA6B8"
+                  fontSize="8.5"
+                  fontFamily="var(--font-mono)"
+                  fontWeight="600"
+                >
+                  SCHEMATIC FBD · {focusedObject.massKg} kg
+                </text>
+                <text x="8" y="24" fill="#64748B" fontSize="7.8" fontFamily="var(--font-mono)">
+                  Normalized forces (non-spatial)
+                </text>
+
+                {(() => {
+                  const cx = fbdBox.width / 2;
+                  const cy = 68;
+                  const wMag = Math.hypot(
+                    focusedObject.weightForceN.x,
+                    focusedObject.weightForceN.y,
+                  );
+                  const dMag = Math.hypot(focusedObject.dragForceN.x, focusedObject.dragForceN.y);
+                  const netMag = Math.hypot(focusedObject.netForceN.x, focusedObject.netForceN.y);
+                  const refF = Math.max(1e-3, wMag, dMag);
+                  const maxFbdLen = 36;
+
+                  const fgDy = (Math.min(wMag, refF) / refF) * maxFbdLen;
+                  const fdLen = dMag > 1e-3 ? Math.max(10, (dMag / refF) * maxFbdLen) : 0;
+                  const fdAngle = Math.atan2(
+                    -focusedObject.dragForceN.y,
+                    focusedObject.dragForceN.x,
+                  );
+                  const fdDx = fdLen * Math.cos(fdAngle);
+                  const fdDy = fdLen * Math.sin(fdAngle);
+
+                  return (
+                    <g>
+                      {/* Crosshair axes */}
+                      <line
+                        x1={cx - 42}
+                        y1={cy}
+                        x2={cx + 42}
+                        y2={cy}
+                        stroke="rgba(148, 163, 184, 0.16)"
+                        strokeDasharray="2 2"
+                      />
+                      <line
+                        x1={cx}
+                        y1={cy - 34}
+                        x2={cx}
+                        y2={cy + 42}
+                        stroke="rgba(148, 163, 184, 0.16)"
+                        strokeDasharray="2 2"
+                      />
+
+                      {/* Weight F_g downward */}
+                      {wMag > 1e-3 && (
+                        <g>
+                          <line
+                            x1={cx}
+                            y1={cy}
+                            x2={cx}
+                            y2={cy + fgDy}
+                            stroke={VECTOR_COLORS.gravity_force}
+                            strokeWidth="2.2"
+                          />
+                          {renderArrowMarker(
+                            cx,
+                            cy + fgDy,
+                            0,
+                            fgDy,
+                            'filled_triangle',
+                            VECTOR_COLORS.gravity_force,
+                            true,
+                          )}
+                          <text
+                            x={cx + 6}
+                            y={cy + fgDy - 2}
+                            fill={VECTOR_COLORS.gravity_force}
+                            fontSize="8.8"
+                            fontFamily="var(--font-mono)"
+                          >
+                            F_g={wMag.toFixed(1)}N
+                          </text>
+                        </g>
+                      )}
+
+                      {/* Aerodynamic Drag F_d when active */}
+                      {fdLen > 0 && (
+                        <g>
+                          <line
+                            x1={cx}
+                            y1={cy}
+                            x2={cx + fdDx}
+                            y2={cy + fdDy}
+                            stroke={VECTOR_COLORS.drag_force}
+                            strokeWidth="2"
+                            strokeDasharray="2.5 2.5"
+                          />
+                          {renderArrowMarker(
+                            cx + fdDx,
+                            cy + fdDy,
+                            fdDx,
+                            fdDy,
+                            'filled_triangle',
+                            VECTOR_COLORS.drag_force,
+                            true,
+                          )}
+                          <text
+                            x={cx + fdDx + (fdDx >= 0 ? 5 : -5)}
+                            y={cy + fdDy - 4}
+                            textAnchor={fdDx >= 0 ? 'start' : 'end'}
+                            fill={VECTOR_COLORS.drag_force}
+                            fontSize="8.5"
+                            fontFamily="var(--font-mono)"
+                          >
+                            F_d={dMag.toFixed(1)}N
+                          </text>
+                        </g>
+                      )}
+
+                      {/* Isolated Point Mass Node */}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r="4.5"
+                        fill="#F4F7FB"
+                        stroke="#3B82F6"
+                        strokeWidth="1.6"
+                      />
+
+                      {/* Net Force Footer */}
+                      <text
+                        x="8"
+                        y={fbdBox.height - 8}
+                        fill="#CBD5E1"
+                        fontSize="8.6"
+                        fontFamily="var(--font-mono)"
+                      >
+                        Σ|F_net| = {netMag.toFixed(2)} N
+                      </text>
+                    </g>
+                  );
+                })()}
+              </g>
+            )}
           </g>
 
           {/* X-Axis Metric Tick Ruler */}
@@ -648,10 +1000,10 @@ export function PhysicsStage({
                 <line x1="0" y1="0" x2="0" y2="5" stroke="#64748B" strokeWidth="1" />
                 <text
                   x="0"
-                  y="17"
+                  y="16"
                   textAnchor="middle"
-                  fill="#94A3B8"
-                  fontSize="10.5"
+                  fill="#9AA6B8"
+                  fontSize="10"
                   fontFamily="var(--font-mono)"
                 >
                   {xVal} m
@@ -663,18 +1015,18 @@ export function PhysicsStage({
           {/* Y-Axis Metric Tick Ruler */}
           {viewport.yTicks.map((yVal) => {
             const { v } = viewport.worldToScreen(0, yVal);
-            if (v < viewport.padTop || v > viewport.padTop + viewport.plotHeight) {
+            if (v < viewport.padTop + 4 || v > viewport.padTop + viewport.plotHeight - 4) {
               return null;
             }
             return (
               <g key={`ytick-${yVal}`} transform={`translate(${viewport.padLeft}, ${v})`}>
                 <line x1="-5" y1="0" x2="0" y2="0" stroke="#64748B" strokeWidth="1" />
                 <text
-                  x="-9"
+                  x="-8"
                   y="3.5"
                   textAnchor="end"
-                  fill="#94A3B8"
-                  fontSize="10.5"
+                  fill="#9AA6B8"
+                  fontSize="10"
                   fontFamily="var(--font-mono)"
                 >
                   {yVal} m
@@ -683,72 +1035,55 @@ export function PhysicsStage({
             );
           })}
 
-          {/* Coordinate Frame Indicator (+x right, +y up) & Metric Scale Bar */}
-          <g transform={`translate(${viewport.padLeft + 16}, ${viewport.padTop + 34})`}>
-            <line x1="0" y1="0" x2="22" y2="0" stroke="#94A3B8" strokeWidth="1.4" />
-            <polygon points="24,0 19,-2.8 19,2.8" fill="#94A3B8" />
-            <text x="27" y="3.5" fill="#94A3B8" fontSize="10" fontFamily="var(--font-mono)">
+          {/* Coordinate Frame Indicator (+x right, +y up) & Scale Bar Top-Left */}
+          <g transform={`translate(${viewport.padLeft + 14}, ${viewport.padTop + 32})`}>
+            <line x1="0" y1="0" x2="20" y2="0" stroke="#9AA6B8" strokeWidth="1.4" />
+            <polygon points="22,0 17,-2.6 17,2.6" fill="#9AA6B8" />
+            <text x="25" y="3.5" fill="#9AA6B8" fontSize="9.5" fontFamily="var(--font-mono)">
               +x (m)
             </text>
 
-            <line x1="0" y1="0" x2="0" y2="-22" stroke="#94A3B8" strokeWidth="1.4" />
-            <polygon points="0,-24 -2.8,-19 2.8,-19" fill="#94A3B8" />
-            <text x="-4" y="-27" fill="#94A3B8" fontSize="10" fontFamily="var(--font-mono)">
+            <line x1="0" y1="0" x2="0" y2="-20" stroke="#9AA6B8" strokeWidth="1.4" />
+            <polygon points="0,-22 -2.6,-17 2.6,-17" fill="#9AA6B8" />
+            <text x="-3" y="-24" fill="#9AA6B8" fontSize="9.5" fontFamily="var(--font-mono)">
               +y (m)
             </text>
-          </g>
 
-          {/* Scale Bar Top-Right */}
-          <g
-            transform={`translate(${
-              viewport.padLeft + viewport.plotWidth - viewport.scaleBarPx - 16
-            }, ${viewport.padTop + 18})`}
-          >
-            <line
-              x1="0"
-              y1="0"
-              x2={viewport.scaleBarPx}
-              y2="0"
-              stroke="#CBD5E1"
-              strokeWidth="2"
-            />
-            <line x1="0" y1="-4" x2="0" y2="4" stroke="#CBD5E1" strokeWidth="1.5" />
-            <line
-              x1={viewport.scaleBarPx}
-              y1="-4"
-              x2={viewport.scaleBarPx}
-              y2="4"
-              stroke="#CBD5E1"
-              strokeWidth="1.5"
-            />
-            <text
-              x={viewport.scaleBarPx / 2}
-              y="13"
-              textAnchor="middle"
-              fill="#CBD5E1"
-              fontSize="10"
-              fontFamily="var(--font-mono)"
-            >
-              {viewport.scaleBarMeters} m
-            </text>
+            {/* Metric Scale Bar beside triad */}
+            <g transform="translate(68, -4)">
+              <line
+                x1="0"
+                y1="0"
+                x2={viewport.scaleBarPx}
+                y2="0"
+                stroke="#CBD5E1"
+                strokeWidth="1.8"
+              />
+              <line x1="0" y1="-3.5" x2="0" y2="3.5" stroke="#CBD5E1" strokeWidth="1.4" />
+              <line
+                x1={viewport.scaleBarPx}
+                y1="-3.5"
+                x2={viewport.scaleBarPx}
+                y2="3.5"
+                stroke="#CBD5E1"
+                strokeWidth="1.4"
+              />
+              <text
+                x={viewport.scaleBarPx / 2}
+                y="-6"
+                textAnchor="middle"
+                fill="#CBD5E1"
+                fontSize="9.5"
+                fontFamily="var(--font-mono)"
+              >
+                {viewport.scaleBarMeters} m
+              </text>
+            </g>
           </g>
-
-          {/* Empty / Scaffold Fallback Notice if physics objects array is empty */}
-          {measurements.objects.length === 0 && (
-            <text
-              x={viewport.padLeft + viewport.plotWidth / 2}
-              y={viewport.padTop + viewport.plotHeight / 2}
-              textAnchor="middle"
-              fill="#94A3B8"
-              fontSize="13"
-            >
-              Awaiting physics state evaluation...
-            </text>
-          )}
         </svg>
       </div>
 
-      {/* Transport, Scrubber & Playback Speed Bar */}
+      {/* Prominent Simulation Time Readout, Transport & Scrubber Bar */}
       <div className="transport-bar">
         <div className="transport-buttons">
           <button
@@ -757,7 +1092,11 @@ export function PhysicsStage({
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause simulation' : 'Play simulation'}
           >
-            {isPlaying ? 'Pause' : clampedTime >= totalDuration && totalDuration > 0 ? 'Replay' : 'Play'}
+            {isPlaying
+              ? 'Pause'
+              : clampedTime >= totalDuration && totalDuration > 0
+                ? 'Replay'
+                : 'Play'}
           </button>
           <button
             type="button"
@@ -765,7 +1104,7 @@ export function PhysicsStage({
             onClick={onRestart}
             title="Reset simulation clock to t = 0 s"
           >
-            Restart
+            Reset
           </button>
           <button
             type="button"
@@ -773,7 +1112,7 @@ export function PhysicsStage({
             onClick={() => onStepTime(-0.05)}
             title="Step backward 0.05 s"
           >
-            -0.05s
+            −0.05s
           </button>
           <button
             type="button"
@@ -786,7 +1125,7 @@ export function PhysicsStage({
         </div>
 
         <div className="scrubber-group">
-          <label htmlFor="timeline-scrubber" className="scrubber-readout tabular">
+          <label htmlFor="timeline-scrubber" className="time-readout-prominent tabular">
             t = <strong>{clampedTime.toFixed(2)} s</strong>
             <span className="muted-slash"> / {(totalDuration || 0).toFixed(2)} s</span>
           </label>
@@ -804,7 +1143,7 @@ export function PhysicsStage({
         </div>
 
         <div className="speed-selector tabular" role="group" aria-label="Playback Speed">
-          <span className="speed-label">Rate</span>
+          <span className="speed-label">Speed</span>
           {PLAYBACK_RATES.map((rate) => (
             <button
               key={rate}
@@ -814,7 +1153,7 @@ export function PhysicsStage({
               }`}
               onClick={() => onPatchVisualization({ playbackRate: rate })}
             >
-              {rate}x
+              {rate}×
             </button>
           ))}
         </div>

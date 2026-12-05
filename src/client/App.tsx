@@ -12,6 +12,7 @@ import {
 } from '../shared/index.js';
 import { ParameterControls } from './components/ParameterControls';
 import { PhysicsStage } from './components/PhysicsStage';
+import { QuestionComposerBar } from './components/QuestionComposerBar';
 import { TelemetryAndPlots } from './components/TelemetryAndPlots';
 import { TutorDock } from './components/TutorDock';
 import { useSpeechPlayer } from './hooks/useSpeechPlayer';
@@ -33,13 +34,17 @@ import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
 
 const PARAMETER_COMMIT_DEBOUNCE_MS = 650;
 
+export type MobileWorkspaceTab = 'stage' | 'parameters' | 'tutor' | 'analysis';
+
 export function App() {
   const [state, dispatch] = useReducer(labReducer, undefined, () => createInitialLabState());
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
+  const [lastModality, setLastModality] = useState<'text' | 'voice'>('text');
+  const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>('stage');
   const speechPlayer = useSpeechPlayer();
 
-  // Keep live mutable refs for async callbacks, stale-revision checks, and RAF loop
+  // Live mutable refs for async callbacks, stale-revision guard, and 60fps RAF loop
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -49,7 +54,6 @@ export function App() {
   const tutorAbortRef = useRef<AbortController | null>(null);
   const commitDebounceRef = useRef<number | null>(null);
 
-  // Probe /healthz and /api/capabilities on mount
   useEffect(() => {
     const controller = new AbortController();
 
@@ -82,7 +86,6 @@ export function App() {
     };
   }, []);
 
-  // Cleanup any in-flight tutor requests & commit timers on unmount
   useEffect(() => {
     return () => {
       tutorAbortRef.current?.abort();
@@ -97,6 +100,16 @@ export function App() {
     () => evaluateExperimentAtTime(state.activeConfig, state.simulationTimeSec),
     [state.activeConfig, state.simulationTimeSec],
   );
+
+  const previousMeasurements = useMemo(() => {
+    if (
+      !state.previousCommittedConfig ||
+      state.previousCommittedConfig.familyId !== state.activeConfig.familyId
+    ) {
+      return undefined;
+    }
+    return evaluateExperimentAtTime(state.previousCommittedConfig, 0);
+  }, [state.previousCommittedConfig, state.activeConfig.familyId]);
 
   const trajectory = useMemo(
     () => generateExperimentTrajectory(state.activeConfig, 160),
@@ -143,7 +156,6 @@ export function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, [state.isPlaying]);
 
-  // Helper to abort any superseded in-flight tutor call
   const cancelInFlightTutorRequest = useCallback(() => {
     if (tutorAbortRef.current) {
       tutorAbortRef.current.abort();
@@ -155,7 +167,6 @@ export function App() {
     }
   }, []);
 
-  // Core text tutor request dispatcher with strict stale-revision guard
   const executeTextTutorTurn = useCallback(
     async (params: {
       message: string;
@@ -164,6 +175,7 @@ export function App() {
       showUserBubble: boolean;
     }) => {
       cancelInFlightTutorRequest();
+      setLastModality('text');
 
       const requestId = createRequestId('turn');
       const timestampIso = new Date().toISOString();
@@ -200,7 +212,6 @@ export function App() {
 
         if (controller.signal.aborted) return;
 
-        // Stale-Response Guard: drop if user committed a newer revision while request was in flight
         if (
           !shouldAcceptTutorResponse(
             response,
@@ -211,13 +222,12 @@ export function App() {
           return;
         }
 
-        const arrivalIso = new Date().toISOString();
         dispatch({
           type: 'TUTOR_RESPONSE_RECEIVED',
           response,
           modality: 'text',
           trigger: params.trigger,
-          timestampIso: arrivalIso,
+          timestampIso: new Date().toISOString(),
         });
 
         if (speechRef.current.autoSpeak && !speechRef.current.isMuted) {
@@ -230,7 +240,10 @@ export function App() {
           );
         }
       } catch (err) {
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
           return;
         }
         const errorState =
@@ -251,7 +264,6 @@ export function App() {
     [cancelInFlightTutorRequest],
   );
 
-  // Commit a parameter edit and request an automatic state-change explanation from Gemini
   const commitConfigAndExplain = useCallback(
     (candidateConfig: ExperimentConfig, resetPlayback = false) => {
       const safeNext = sanitizeExperimentConfig(candidateConfig);
@@ -294,12 +306,10 @@ export function App() {
     [cancelInFlightTutorRequest, executeTextTutorTurn],
   );
 
-  // Immediate 60fps local preview (ZERO network calls)
   const handlePreviewConfig = useCallback((nextConfig: ExperimentConfig) => {
     dispatch({ type: 'PREVIEW_CONFIG', config: nextConfig });
   }, []);
 
-  // Debounced commit (~650ms settle after pointer/key release)
   const handleScheduleCommit = useCallback(
     (nextConfig: ExperimentConfig, immediate = false) => {
       if (commitDebounceRef.current !== null) {
@@ -318,7 +328,6 @@ export function App() {
     [commitConfigAndExplain],
   );
 
-  // Switch P0 experiment family
   const handleSwitchFamily = useCallback(
     (familyId: ExperimentFamilyId) => {
       if (commitDebounceRef.current !== null) {
@@ -331,7 +340,6 @@ export function App() {
     [cancelInFlightTutorRequest],
   );
 
-  // Apply quick discovery preset
   const handleApplyPreset = useCallback(
     (preset: ExperimentPreset) => {
       if (commitDebounceRef.current !== null) {
@@ -345,7 +353,6 @@ export function App() {
     [commitConfigAndExplain],
   );
 
-  // Send open-ended text physics question
   const handleSendQuestion = useCallback(
     (question: string, trigger: TutorTriggerKind = 'user_question') => {
       if (commitDebounceRef.current !== null) {
@@ -353,7 +360,6 @@ export function App() {
         commitDebounceRef.current = null;
       }
 
-      // Ensure any uncommitted preview edits are synchronized before sending question
       let cur = stateRef.current;
       const uncommittedDiff = computeChangedParameterSummary(cur.committedConfig, cur.activeConfig);
       let activeRev = cur.experimentRevision;
@@ -396,7 +402,6 @@ export function App() {
     [executeTextTutorTurn],
   );
 
-  // Send recorded push-to-talk audio clip via single multimodal Gemini turn
   const handleSendVoiceClip = useCallback(
     async (clip: CapturedVoiceClip) => {
       if (commitDebounceRef.current !== null) {
@@ -404,6 +409,7 @@ export function App() {
         commitDebounceRef.current = null;
       }
       cancelInFlightTutorRequest();
+      setLastModality('voice');
 
       const cur = stateRef.current;
       const requestId = createRequestId('voice');
@@ -418,7 +424,7 @@ export function App() {
         type: 'TUTOR_REQUEST_STARTED',
         requestId,
         userEntry: {
-          text: 'Spoken physics question (transcribing...)',
+          text: 'Spoken physics question (transcribing…)',
           modality: 'voice',
           trigger,
           timestampIso,
@@ -486,7 +492,10 @@ export function App() {
           );
         }
       } catch (err) {
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
           return;
         }
         const errorState =
@@ -526,7 +535,7 @@ export function App() {
 
   return (
     <div className="workstation-shell">
-      {/* Top Workstation Header & Experiment Switcher */}
+      {/* 1. Compact Product Header */}
       <header className="workstation-header">
         <div className="header-top-row">
           <div className="brand-group">
@@ -563,14 +572,14 @@ export function App() {
           <div className="telemetry-badges tabular">
             <span className="badge">
               <span className={`dot ${healthOk ? 'dot-ok' : 'dot-warn'}`} />
-              {healthOk === null ? 'Probing Engine' : healthOk ? 'Engine Online' : 'Local SI Mode'}
+              {healthOk === null ? 'Probing' : healthOk ? 'Engine Ready' : 'Local SI'}
             </span>
             <span className="badge">
               <span
                 className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`}
               />
               {capabilities === null
-                ? 'Checking Tutor'
+                ? 'Checking AI'
                 : capabilities.geminiConfigured
                   ? `Gemini (${capabilities.configuredModel})`
                   : 'Gemini Unconfigured'}
@@ -581,9 +590,9 @@ export function App() {
           </div>
         </div>
 
-        {/* One-Click Discovery Presets Bar */}
+        {/* Discovery Scenario Presets Strip */}
         <div className="presets-bar" aria-label="Quick Discovery Scenarios">
-          <span className="presets-label">Experiments:</span>
+          <span className="presets-label">Presets:</span>
           <div className="preset-pills">
             {EXPERIMENT_PRESETS.map((preset) => {
               const isCurrentTitle = state.activeConfig.title === preset.config.title;
@@ -604,40 +613,121 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Scientific Workspace Grid */}
-      <main className="workstation-main">
-        {/* Left/Center Primary Column: Stage + Telemetry/Graphs/Equations + Tutor Dock */}
-        <div className="primary-lab-column">
-          <PhysicsStage
-            title={state.activeConfig.title}
-            measurements={measurements}
-            trajectory={trajectory}
-            previousTrajectory={previousTrajectory}
-            simulationTimeSec={state.simulationTimeSec}
-            isPlaying={state.isPlaying}
-            selectedObjectId={state.selectedObjectId}
-            visualization={state.visualization}
-            onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
-            onTogglePlay={handleTogglePlay}
-            onRestart={() => dispatch({ type: 'RESTART_PLAYBACK', autoPlay: false })}
-            onStepTime={(dt) =>
-              dispatch({
-                type: 'STEP_TIME',
-                deltaSec: dt,
-                maxDurationSec: measurements.totalDurationSec,
-              })
-            }
-            onScrubTime={(t) =>
-              dispatch({ type: 'SET_SIMULATION_TIME', timeSec: t, stopPlaying: true })
-            }
-            onPatchVisualization={(patch) =>
-              dispatch({ type: 'PATCH_VISUALIZATION', patch })
-            }
-          />
+      {/* 2. Prominent Natural-Language Question Composer Bar */}
+      <QuestionComposerBar
+        feed={state.feed}
+        tutorLoading={state.tutorLoading}
+        tutorError={state.tutorError}
+        lastModality={lastModality}
+        speechPlayer={speechPlayer}
+        onSendQuestion={handleSendQuestion}
+        onSendVoiceClip={(clip) => void handleSendVoiceClip(clip)}
+        onClearError={() => dispatch({ type: 'CLEAR_TUTOR_ERROR' })}
+        onCacheSpeech={(entryId, speechAudio) =>
+          dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio })
+        }
+      />
 
+      {/* Mobile / Tablet Workspace View Switcher (visible <= 1024px) */}
+      <nav className="mobile-workspace-tabs" aria-label="Mobile Workspace Sections">
+        {(
+          [
+            { id: 'stage', label: 'Stage' },
+            { id: 'parameters', label: 'Parameters' },
+            { id: 'tutor', label: `Tutor${state.feed.length > 0 ? ` (${state.feed.length})` : ''}` },
+            { id: 'analysis', label: 'Analysis & Plots' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`mobile-tab-btn ${mobileTab === tab.id ? 'active' : ''}`}
+            onClick={() => setMobileTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* 3. Main 3-Column Scientific Workbench + Bottom Analysis Region */}
+      <main className="workstation-body">
+        <div className="workbench-three-col">
+          {/* Left Column (~252px): Precision Parameter Controls */}
+          <div
+            className={`col-parameters ${mobileTab === 'parameters' ? 'mob-active' : 'mob-hidden'}`}
+          >
+            <ParameterControls
+              config={state.activeConfig}
+              selectedObjectId={state.selectedObjectId}
+              experimentRevision={state.experimentRevision}
+              changedParameterSummary={state.changedParameterSummary}
+              hasPreviousComparison={Boolean(previousMeasurements)}
+              onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
+              onPreviewConfig={handlePreviewConfig}
+              onScheduleCommit={handleScheduleCommit}
+            />
+          </div>
+
+          {/* Center Dominant Column: Interactive Scientific Simulation Canvas */}
+          <div className={`col-stage ${mobileTab === 'stage' ? 'mob-active' : 'mob-hidden'}`}>
+            <PhysicsStage
+              title={state.activeConfig.title}
+              measurements={measurements}
+              trajectory={trajectory}
+              previousTrajectory={previousTrajectory}
+              simulationTimeSec={state.simulationTimeSec}
+              isPlaying={state.isPlaying}
+              selectedObjectId={state.selectedObjectId}
+              visualization={state.visualization}
+              onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
+              onTogglePlay={handleTogglePlay}
+              onRestart={() => dispatch({ type: 'RESTART_PLAYBACK', autoPlay: false })}
+              onStepTime={(dt) =>
+                dispatch({
+                  type: 'STEP_TIME',
+                  deltaSec: dt,
+                  maxDurationSec: measurements.totalDurationSec,
+                })
+              }
+              onScrubTime={(t) =>
+                dispatch({ type: 'SET_SIMULATION_TIME', timeSec: t, stopPlaying: true })
+              }
+              onPatchVisualization={(patch) =>
+                dispatch({ type: 'PATCH_VISUALIZATION', patch })
+              }
+            />
+          </div>
+
+          {/* Right Column (~332px): Grounded Contextual Gemini Tutor */}
+          <div className={`col-tutor ${mobileTab === 'tutor' ? 'mob-active' : 'mob-hidden'}`}>
+            <TutorDock
+              activeConfig={state.activeConfig}
+              experimentRevision={state.experimentRevision}
+              measurements={measurements}
+              previousMeasurements={previousMeasurements}
+              changedParameterSummary={state.changedParameterSummary}
+              feed={state.feed}
+              tutorLoading={state.tutorLoading}
+              tutorError={state.tutorError}
+              geminiConfigured={capabilities ? capabilities.geminiConfigured : null}
+              speechPlayer={speechPlayer}
+              onSendQuestion={handleSendQuestion}
+              onSwitchFamily={handleSwitchFamily}
+              onClearError={() => dispatch({ type: 'CLEAR_TUTOR_ERROR' })}
+              onCacheSpeech={(entryId, speechAudio) =>
+                dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio })
+              }
+            />
+          </div>
+        </div>
+
+        {/* 4. Bottom Scientific Analysis Region (Measurements + Deltas, Equations, Plots) */}
+        <div className={`region-analysis ${mobileTab === 'analysis' ? 'mob-active' : 'mob-hidden'}`}>
           <TelemetryAndPlots
             measurements={measurements}
+            previousMeasurements={previousMeasurements}
             trajectory={trajectory}
+            previousTrajectory={previousTrajectory}
             simulationTimeSec={state.simulationTimeSec}
             selectedObjectId={state.selectedObjectId}
             activeGraph={state.visualization.activeGraph}
@@ -650,55 +740,7 @@ export function App() {
               dispatch({ type: 'SET_SIMULATION_TIME', timeSec: t, stopPlaying: true })
             }
           />
-
-          <TutorDock
-            feed={state.feed}
-            tutorLoading={state.tutorLoading}
-            tutorError={state.tutorError}
-            geminiConfigured={capabilities ? capabilities.geminiConfigured : null}
-            speechPlayer={speechPlayer}
-            onSendQuestion={handleSendQuestion}
-            onSendVoiceClip={(clip) => void handleSendVoiceClip(clip)}
-            onSwitchFamily={handleSwitchFamily}
-            onClearError={() => dispatch({ type: 'CLEAR_TUTOR_ERROR' })}
-            onCacheSpeech={(entryId, speechAudio) =>
-              dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio })
-            }
-          />
         </div>
-
-        {/* Right Precision Inspector Column: Parameter Controls & Lab Scope */}
-        <aside className="inspector-column" aria-label="Precision Parameter Controls">
-          <ParameterControls
-            config={state.activeConfig}
-            selectedObjectId={state.selectedObjectId}
-            experimentRevision={state.experimentRevision}
-            onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
-            onPreviewConfig={handlePreviewConfig}
-            onScheduleCommit={handleScheduleCommit}
-          />
-
-          <section className="panel-card" aria-label="Laboratory Model Scope">
-            <h3 className="panel-heading">Simulation Scope &amp; Trust Model</h3>
-            <ul className="capability-list">
-              {experiments.map((exp) => (
-                <li key={exp.id} className="capability-item">
-                  <div className="cap-row">
-                    <strong>{exp.title}</strong>
-                    <span
-                      className={`cap-status tabular ${
-                        exp.status === 'implemented' ? 'status-live' : 'status-planned'
-                      }`}
-                    >
-                      {exp.tier} · {exp.status}
-                    </span>
-                  </div>
-                  <p className="cap-summary">{exp.summary}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </aside>
       </main>
     </div>
   );

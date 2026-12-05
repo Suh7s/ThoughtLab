@@ -11,6 +11,7 @@ export interface ViewportGeometry {
   readonly plotHeight: number;
   /** Isotropic scale (px / m) preserving true geometric angles and vector orthogonality. */
   readonly pxPerMeter: number;
+  readonly zoomFactor: number;
   readonly viewMinX: number;
   readonly viewMaxX: number;
   readonly viewMinY: number;
@@ -49,19 +50,24 @@ function generateTicks(minVal: number, maxVal: number, step: number): readonly n
 
 /**
  * Maps right-handed 2D Cartesian world coordinates (+x right, +y up) into screen SVG coordinates
- * (+u right, +v down, so +y world points UP on screen) with isotropic scaling.
+ * (+u right, +v down, so +y world points UP on screen) with isotropic scaling and zoom support.
  */
 export function createWorldViewport(
   bounds: WorldBounds,
-  svgWidth = 920,
-  svgHeight = 480,
+  svgWidth = 860,
+  svgHeight = 450,
+  zoomFactor = 1,
 ): ViewportGeometry {
-  const padLeft = 58;
-  const padRight = 28;
-  const padTop = 28;
-  const padBottom = 46;
+  const padLeft = 52;
+  const padRight = 22;
+  const padTop = 24;
+  const padBottom = 40;
   const plotWidth = Math.max(120, svgWidth - padLeft - padRight);
   const plotHeight = Math.max(120, svgHeight - padTop - padBottom);
+
+  const clampedZoom = Number.isFinite(zoomFactor)
+    ? Math.min(3, Math.max(0.5, zoomFactor))
+    : 1;
 
   const groundY = Number.isFinite(bounds.groundHeightM) ? bounds.groundHeightM : 0;
   const rawMinX = Number.isFinite(bounds.minX) ? bounds.minX : -5;
@@ -69,14 +75,18 @@ export function createWorldViewport(
   const rawMinY = Number.isFinite(bounds.minY) ? Math.min(bounds.minY, groundY) : groundY;
   const rawMaxY = Number.isFinite(bounds.maxY) ? Math.max(bounds.maxY, groundY + 5) : groundY + 25;
 
-  const spanX = Math.max(4, rawMaxX - rawMinX);
-  // Add small subterranean margin below groundHeightM so ground plane & impact markers sit cleanly above ruler
-  const belowGroundMargin = Math.max(0.8, (rawMaxY - rawMinY) * 0.08);
-  const effectiveMinY = Math.min(rawMinY, groundY - belowGroundMargin);
-  const effectiveMaxY = rawMaxY + Math.max(1, (rawMaxY - rawMinY) * 0.1);
-  const spanY = Math.max(4, effectiveMaxY - effectiveMinY);
+  const baseSpanX = Math.max(6, (rawMaxX - rawMinX) * 1.08);
+  const verticalFlightSpan = Math.max(4, rawMaxY - rawMinY);
 
-  const pxPerMeter = Math.min(plotWidth / spanX, plotHeight / spanY);
+  // Reserve subterranean headroom below groundHeightM so downward F_g / a vectors at y = groundHeightM stay 100% unclipped
+  const belowGroundMargin = Math.max(2.8, verticalFlightSpan * 0.31);
+  const aboveApexMargin = Math.max(1.8, verticalFlightSpan * 0.16);
+  const effectiveMinY = Math.min(rawMinY, groundY - belowGroundMargin);
+  const effectiveMaxY = rawMaxY + aboveApexMargin;
+  const baseSpanY = Math.max(5, effectiveMaxY - effectiveMinY);
+
+  const fitPxPerMeter = Math.min(plotWidth / baseSpanX, plotHeight / baseSpanY);
+  const pxPerMeter = fitPxPerMeter * clampedZoom;
 
   const visibleSpanX = plotWidth / pxPerMeter;
   const visibleSpanY = plotHeight / pxPerMeter;
@@ -85,8 +95,9 @@ export function createWorldViewport(
   const viewMinX = centerX - visibleSpanX / 2;
   const viewMaxX = centerX + visibleSpanX / 2;
 
-  // Anchor vertical bottom near effectiveMinY so ground stays consistently framed near bottom of stage
-  const viewMinY = effectiveMinY;
+  // Keep ground anchored comfortably above the bottom ruler with room for downward force vectors & labels
+  const minSubterraneanMeters = Math.min(visibleSpanY * 0.28, 94 / pxPerMeter);
+  const viewMinY = Math.min(effectiveMinY, groundY - minSubterraneanMeters);
   const viewMaxY = viewMinY + visibleSpanY;
 
   const worldToScreen = (xM: number, yM: number) => ({
@@ -102,9 +113,9 @@ export function createWorldViewport(
   const stepX = computeNiceMetricStep(visibleSpanX, 8);
   const stepY = computeNiceMetricStep(visibleSpanY, 6);
   const xTicks = generateTicks(viewMinX, viewMaxX, stepX);
-  const yTicks = generateTicks(Math.min(viewMinY, groundY), viewMaxY, stepY);
+  const yTicks = generateTicks(Math.max(viewMinY, groundY - stepY), viewMaxY, stepY);
 
-  const scaleBarMeters = computeNiceMetricStep(visibleSpanX * 0.22, 1);
+  const scaleBarMeters = computeNiceMetricStep(visibleSpanX * 0.18, 1);
   const scaleBarPx = scaleBarMeters * pxPerMeter;
   const groundScreenV = worldToScreen(0, groundY).v;
 
@@ -118,6 +129,7 @@ export function createWorldViewport(
     plotWidth,
     plotHeight,
     pxPerMeter,
+    zoomFactor: clampedZoom,
     viewMinX,
     viewMaxX,
     viewMinY,

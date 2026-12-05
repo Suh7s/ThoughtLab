@@ -85,14 +85,15 @@ const PROPOSED_OBJECT_SCHEMA: Schema = {
 
 const PROPOSED_EXPERIMENT_SCHEMA: Schema = {
   type: Type.OBJECT,
+  nullable: true,
   description:
-    'Proposed complete config (for CREATE_EXPERIMENT) or targeted parameter patch (for UPDATE_EXPERIMENT).',
+    'Supply the experiment for CREATE_EXPERIMENT or just the changed fields for UPDATE_EXPERIMENT. Use null for other actions.',
   properties: {
     familyId: {
       type: Type.STRING,
       enum: ['projectile_motion', 'comparative_free_fall', 'inclined_plane'],
     },
-    title: { type: Type.STRING, description: 'Concise scientific experiment title' },
+    title: { type: Type.STRING, description: 'Optional title, at most 120 characters; omit unless needed.' },
     params: {
       type: Type.OBJECT,
       properties: {
@@ -172,6 +173,7 @@ const UNSUPPORTED_SIMULATION_SCHEMA: Schema = {
  */
 export const GEMINI_PRIMARY_TURN_SCHEMA: Schema = {
   type: Type.OBJECT,
+  propertyOrdering: ['actionType', 'proposedExperiment', 'recognizedTranscript', 'explanation', 'suggestedPrompts'],
   properties: {
     actionType: {
       type: Type.STRING,
@@ -223,7 +225,7 @@ export const GEMINI_PRIMARY_TURN_SCHEMA: Schema = {
     },
     unsupportedSimulation: UNSUPPORTED_SIMULATION_SCHEMA,
   },
-  required: ['actionType', 'explanation', 'suggestedPrompts'],
+  required: ['actionType', 'proposedExperiment', 'explanation', 'suggestedPrompts'],
 };
 
 /**

@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  ExperimentConfig,
   ExperimentFamilyId,
+  SimulationMeasurements,
   TutorTriggerKind,
   ValidatedGeminiAction,
 } from '../../shared/index.js';
 import type { SpeechAudioPayload, SpeechPlayerControls } from '../hooks/useSpeechPlayer';
-import { useVoiceRecorder, type CapturedVoiceClip } from '../hooks/useVoiceRecorder';
 import type { TutorErrorState, TutorFeedEntry } from '../state/labReducer';
-import { STARTER_CURIOSITY_PROMPTS } from '../state/presets';
 
 export interface TutorDockProps {
+  readonly activeConfig: ExperimentConfig;
+  readonly experimentRevision: number;
+  readonly measurements: SimulationMeasurements;
+  readonly previousMeasurements?: SimulationMeasurements;
+  readonly changedParameterSummary?: readonly string[];
   readonly feed: readonly TutorFeedEntry[];
   readonly tutorLoading: boolean;
   readonly tutorError: TutorErrorState | null;
   readonly geminiConfigured: boolean | null;
   readonly speechPlayer: SpeechPlayerControls;
   readonly onSendQuestion: (question: string, trigger?: TutorTriggerKind) => void;
-  readonly onSendVoiceClip: (clip: CapturedVoiceClip) => void;
   readonly onSwitchFamily: (familyId: ExperimentFamilyId) => void;
   readonly onClearError: () => void;
   readonly onCacheSpeech: (entryId: string, audio: SpeechAudioPayload) => void;
@@ -28,17 +32,17 @@ function formatActionTag(
 ): { readonly label: string; readonly className: string } {
   if (coverage === 'conceptual_only' || action?.type === 'UNSUPPORTED_SIMULATION') {
     return {
-      label: 'CONCEPTUAL ONLY · SIMULATION PRESERVED',
+      label: 'CONCEPTUAL ONLY · LAB PRESERVED',
       className: 'action-tag tag-conceptual',
     };
   }
   switch (action?.type) {
     case 'CREATE_EXPERIMENT':
-      return { label: 'EXPERIMENT CONFIGURED', className: 'action-tag tag-action' };
+      return { label: 'LAB CONFIGURED', className: 'action-tag tag-action' };
     case 'UPDATE_EXPERIMENT':
       return { label: 'PARAMETERS UPDATED', className: 'action-tag tag-action' };
     case 'SET_VISUALIZATION':
-      return { label: 'VIEW OVERLAYS UPDATED', className: 'action-tag tag-info' };
+      return { label: 'OVERLAYS UPDATED', className: 'action-tag tag-info' };
     case 'SEEK_TIME':
       return {
         label: `SEEK t = ${action.timeSec.toFixed(2)} s`,
@@ -48,151 +52,271 @@ function formatActionTag(
       return { label: 'CLARIFICATION', className: 'action-tag tag-info' };
     case 'EXPLAIN':
     default:
-      return { label: 'GROUNDED EXPLANATION', className: 'action-tag tag-grounded' };
+      return { label: 'GROUNDED IN SI STATE', className: 'action-tag tag-grounded' };
   }
 }
 
-function formatTimer(ms: number): string {
-  const totalSec = Math.floor(ms / 1000);
-  const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
-  const secs = String(totalSec % 60).padStart(2, '0');
-  return `${mins}:${secs}`;
+function formatSignedDelta(delta: number, unit: string, digits = 2): string {
+  if (!Number.isFinite(delta) || Math.abs(delta) < 1e-4) return `0.00 ${unit}`;
+  const sign = delta > 0 ? '+' : '';
+  return `${sign}${delta.toFixed(digits)} ${unit}`;
 }
 
 export function TutorDock({
+  activeConfig,
+  experimentRevision,
+  measurements,
+  previousMeasurements,
+  changedParameterSummary,
   feed,
   tutorLoading,
   tutorError,
   geminiConfigured,
   speechPlayer,
   onSendQuestion,
-  onSendVoiceClip,
   onSwitchFamily,
   onClearError,
   onCacheSpeech,
 }: TutorDockProps) {
-  const [questionDraft, setQuestionDraft] = useState('');
+  const [followupDraft, setFollowupDraft] = useState('');
+  const [predictionOpen, setPredictionOpen] = useState(true);
+  const [selectedGuess, setSelectedGuess] = useState<string | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
-  const recorder = useVoiceRecorder(onSendVoiceClip);
+
+  useEffect(() => {
+    setSelectedGuess(null);
+  }, [activeConfig.familyId, measurements.dragRegime]);
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [feed.length, tutorLoading]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const curSummary = measurements.objectSummaries[0];
+  const prevSummary = previousMeasurements?.objectSummaries[0];
+
+  const predictionChallenge =
+    activeConfig.familyId === 'comparative_free_fall'
+      ? measurements.dragRegime === 'vacuum'
+        ? {
+            question:
+              'Predict: In ideal vacuum, if Body A has 25× the mass of Body B, which lands first from the same height?',
+            options: ['Heavy lands first', 'Both land at the exact same instant', 'Light lands first'],
+            correct: 'Both land at the exact same instant',
+            reason:
+              'Gravitational weight F_g = mg scales with mass, so a_y = F_g / m = −g cancels mass completely.',
+            followupPrompt:
+              'Explain mathematically why mass cancels out in vacuum free fall but matters when quadratic air drag is turned on.',
+          }
+        : {
+            question:
+              'Predict: With quadratic air drag enabled on equal-radius spheres, why does the heavier sphere hit the ground sooner?',
+            options: [
+              'Gravity pulls faster per kg',
+              'Smaller drag deceleration |F_d|/m raises terminal speed',
+              'Air drag pushes downward',
+            ],
+            correct: 'Smaller drag deceleration |F_d|/m raises terminal speed',
+            reason:
+              'Aerodynamic drag depends on geometry and speed, so dividing by larger mass m yields smaller upward deceleration |F_d|/m.',
+            followupPrompt:
+              'Compare the terminal velocities and impact times of the heavy and light spheres in this air drag experiment.',
+          }
+      : {
+          question:
+            'Predict: If you double projectile mass m in ideal vacuum while keeping v₀ and θ fixed, what happens to horizontal range Δx?',
+          options: ['Doubles (2×)', 'Unchanged (exact same Δx)', 'Halves (0.5×)'],
+          correct: 'Unchanged (exact same Δx)',
+          reason:
+            'In vacuum, trajectory kinematics depend only on v₀, θ, y₀, and g — while weight F_g = mg and energy E = K + U double!',
+          followupPrompt:
+            'Why do gravitational force F_g and kinetic energy double with mass while the vacuum trajectory stays identical?',
+        };
+
+  const governingPrincipleText =
+    activeConfig.familyId === 'comparative_free_fall'
+      ? measurements.dragRegime === 'vacuum'
+        ? 'Galilean Equivalence: a_y = −g independent of mass m; weight |F_g| = mg scales linearly with mass.'
+        : 'Newton’s 2nd Law with Quadratic Drag: m a⃗ = m g⃗ − ½ ρ C_d A |v⃗| v⃗.'
+      : measurements.dragRegime === 'vacuum'
+        ? 'Orthogonal Kinematics: constant v_x = v_x0 paired with uniform vertical acceleration a_y = −g.'
+        : 'Ballistic Motion with Quadratic Drag: F⃗_d opposes instantaneous velocity v⃗, coupling v_x and v_y.';
+
+  const handleFollowupSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = questionDraft.trim();
+    const trimmed = followupDraft.trim();
     if (!trimmed || tutorLoading) return;
-    const trigger: TutorTriggerKind = feed.length > 0 ? 'followup_question' : 'user_question';
-    setQuestionDraft('');
-    onSendQuestion(trimmed, trigger);
+    setFollowupDraft('');
+    onSendQuestion(trimmed, feed.length > 0 ? 'followup_question' : 'user_question');
   };
 
+  const quickExplorations =
+    activeConfig.familyId === 'comparative_free_fall'
+      ? [
+          'What happens at terminal velocity?',
+          'Compare Moon gravity (1.62 m/s²) vs Earth.',
+        ]
+      : [
+          'At the apex, v_y = 0 — why isn’t acceleration zero?',
+          'Compare 30° and 60° launch angles.',
+        ];
+
   return (
-    <section className="tutor-dock-card" aria-label="Multimodal Gemini Physics Tutor">
-      {/* Tutor Header & Spoken Audio Controls */}
+    <aside className="tutor-dock-card" aria-label="Contextual Gemini Physics Tutor">
       <div className="tutor-dock-header">
         <div className="tutor-title-group">
           <h2 className="panel-heading" style={{ margin: 0 }}>
-            Gemini Scientific Tutor
+            Contextual Gemini Tutor
           </h2>
-          <span className="tutor-sub-badge tabular">
-            {geminiConfigured === false
-              ? 'Local Lab Mode (API Key Unset)'
-              : 'State-Grounded · Text + Voice'}
+          <span className="rev-pill tabular">rev #{experimentRevision}</span>
+        </div>
+        <span
+          className={`tutor-conn-pill tabular ${
+            geminiConfigured ? 'conn-live' : 'conn-local'
+          }`}
+        >
+          {geminiConfigured ? 'Gemini Connected' : 'Deterministic + Ready'}
+        </span>
+      </div>
+
+      {/* Grounded Experiment Context & Before/After Consequence Card */}
+      <div className="grounded-state-card">
+        <div className="grounded-title-row">
+          <span className="grounded-kicker">Active Experiment Understood</span>
+          <span className="grounded-mode tabular">
+            {measurements.dragRegime === 'vacuum' ? 'Vacuum' : 'Air Drag'} · g=
+            {measurements.gravityMpS2.toFixed(2)}
           </span>
         </div>
+        <div className="grounded-exp-name">{activeConfig.title}</div>
+        <p className="grounded-principle">{governingPrincipleText}</p>
 
-        <div className="speech-toolbar">
-          {speechPlayer.speakingEntryId && (
-            <button
-              type="button"
-              className="speech-btn active-stop"
-              onClick={speechPlayer.stopSpeech}
-            >
-              Stop ({speechPlayer.activeSource === 'gemini' ? 'Gemini TTS' : 'Browser TTS'})
-            </button>
+        {/* Measured Consequence Diff when Previous Revision Exists */}
+        {changedParameterSummary &&
+          changedParameterSummary.length > 0 &&
+          curSummary &&
+          prevSummary && (
+            <div className="consequence-diff-box tabular">
+              <div className="diff-header">
+                Committed Change: {changedParameterSummary.slice(0, 2).join(', ')}
+              </div>
+              <div className="diff-metrics-grid">
+                <span>
+                  Δx: {prevSummary.horizontalRangeM.toFixed(2)} →{' '}
+                  <strong>{curSummary.horizontalRangeM.toFixed(2)} m</strong> (
+                  {formatSignedDelta(
+                    curSummary.horizontalRangeM - prevSummary.horizontalRangeM,
+                    'm',
+                  )}
+                  )
+                </span>
+                <span>
+                  y_max: {prevSummary.maxHeightM.toFixed(2)} →{' '}
+                  <strong>{curSummary.maxHeightM.toFixed(2)} m</strong> (
+                  {formatSignedDelta(curSummary.maxHeightM - prevSummary.maxHeightM, 'm')})
+                </span>
+                <span>
+                  t_flight: {prevSummary.impactTimeSec.toFixed(2)} →{' '}
+                  <strong>{curSummary.impactTimeSec.toFixed(2)} s</strong> (
+                  {formatSignedDelta(curSummary.impactTimeSec - prevSummary.impactTimeSec, 's')})
+                </span>
+              </div>
+            </div>
           )}
-          <button
-            type="button"
-            className={`speech-btn ${speechPlayer.autoSpeak ? 'active' : ''}`}
-            onClick={speechPlayer.toggleAutoSpeak}
-            title="Automatically speak new tutor explanations"
-          >
-            Auto-Speak: {speechPlayer.autoSpeak ? 'On' : 'Off'}
-          </button>
-          <button
-            type="button"
-            className={`speech-btn ${speechPlayer.isMuted ? 'muted' : ''}`}
-            onClick={speechPlayer.toggleMute}
-            title={speechPlayer.isMuted ? 'Unmute spoken explanations' : 'Mute spoken explanations'}
-          >
-            {speechPlayer.isMuted ? 'Muted' : 'Audio On'}
-          </button>
-        </div>
       </div>
 
-      {/* Starter Curiosity Prompts */}
-      <div className="starter-prompts-bar">
-        <span className="starter-label">Discover:</span>
-        <div className="starter-chips">
-          {STARTER_CURIOSITY_PROMPTS.map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              className="curiosity-chip"
-              disabled={tutorLoading}
-              onClick={() =>
-                onSendQuestion(
-                  prompt,
-                  feed.length > 0 ? 'followup_question' : 'user_question',
-                )
-              }
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
+      {/* Collapsible Predict-Before-Running Intuition Check */}
+      <div className="prediction-card">
+        <button
+          type="button"
+          className="prediction-toggle-btn"
+          aria-expanded={predictionOpen}
+          onClick={() => setPredictionOpen((o) => !o)}
+        >
+          <span>Predict Before Running</span>
+          <span className="tabular">{predictionOpen ? '−' : '+'}</span>
+        </button>
+
+        {predictionOpen && (
+          <div className="prediction-body">
+            <p className="prediction-question">{predictionChallenge.question}</p>
+            <div className="prediction-options">
+              {predictionChallenge.options.map((opt) => {
+                const isPicked = selectedGuess === opt;
+                const isCorrect = opt === predictionChallenge.correct;
+                const cls = !selectedGuess
+                  ? 'pred-opt-btn'
+                  : isCorrect
+                    ? 'pred-opt-btn correct'
+                    : isPicked
+                      ? 'pred-opt-btn wrong'
+                      : 'pred-opt-btn';
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    className={cls}
+                    onClick={() => setSelectedGuess(opt)}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+            {selectedGuess && (
+              <div className="prediction-feedback">
+                <strong>
+                  {selectedGuess === predictionChallenge.correct ? 'Exact! ' : 'Check SI law: '}
+                </strong>
+                {predictionChallenge.reason}{' '}
+                <button
+                  type="button"
+                  className="inline-link-btn"
+                  disabled={tutorLoading}
+                  onClick={() =>
+                    onSendQuestion(predictionChallenge.followupPrompt, 'user_question')
+                  }
+                >
+                  Ask Gemini deeper →
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Transparent Error / Unconfigured Notice (Never Substitutes Fake AI) */}
+      {/* Transparent Non-Blocking Error Notice */}
       {tutorError && (
         <div className="tutor-error-banner" role="status">
           <div className="tutor-error-content">
             <strong className="tabular">[{tutorError.code}]</strong>{' '}
             <span>{tutorError.message}</span>
-            <span className="local-guarantee-inline">
-              Local deterministic SI physics, vectors, graphs, and controls remain 100% active.
-            </span>
           </div>
           <button type="button" className="btn-dismiss" onClick={onClearError}>
-            Dismiss
+            ×
           </button>
         </div>
       )}
 
-      {recorder.error && (
-        <div className="tutor-error-banner" role="alert">
-          <span>{recorder.error}</span>
-          <button type="button" className="btn-dismiss" onClick={recorder.clearError}>
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Conversation Thread */}
+      {/* Conversational Tutor Feed */}
       <div className="tutor-feed-scroll" role="log" aria-live="polite">
         {feed.length === 0 && !tutorLoading && (
           <div className="tutor-empty-state">
-            <p className="empty-headline">
-              Ask any physics question by text or voice — or drag a parameter slider to test a
-              hypothesis.
-            </p>
             <p className="empty-subtext">
-              When you commit a parameter change, ThoughtLab recomputes authoritative SI kinematics,
-              forces, and energy and explains the physical consequence. Questions beyond P0
-              simulations receive transparent theoretical explanations without fabricated motion.
+              Adjust any parameter on the left or ask a question above — Gemini grounds every
+              numerical claim on authoritative SI simulation state.
             </p>
+            <div className="suggested-prompts-row" style={{ marginTop: '0.45rem' }}>
+              {quickExplorations.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className="suggested-chip"
+                  onClick={() => onSendQuestion(q, 'user_question')}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -203,10 +327,10 @@ export function TutorDock({
                 <div className="bubble-meta tabular">
                   <span className="role-label">
                     {entry.modality === 'voice'
-                      ? 'Learner · Voice'
+                      ? 'Voice Question'
                       : entry.trigger === 'parameter_change'
-                        ? 'Committed Parameter Change'
-                        : 'Learner · Text'}
+                        ? 'Parameter Commit'
+                        : 'Learner'}
                   </span>
                   <span>rev #{entry.baseRevision}</span>
                 </div>
@@ -227,52 +351,40 @@ export function TutorDock({
             >
               <div className="bubble-meta tabular">
                 <div className="meta-left-cluster">
-                  <span className="role-label tutor-role">ThoughtLab Tutor</span>
                   <span className={tag.className}>{tag.label}</span>
                   <span>rev #{entry.baseRevision}</span>
                 </div>
 
-                <div className="entry-audio-actions">
-                  {isSpeakingThis ? (
-                    <button
-                      type="button"
-                      className="entry-speak-btn active"
-                      onClick={speechPlayer.stopSpeech}
-                    >
-                      Stop
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="entry-speak-btn"
-                      disabled={speechPlayer.isMuted}
-                      onClick={() =>
-                        void speechPlayer.speakEntry(
+                <button
+                  type="button"
+                  className={`entry-speak-btn ${isSpeakingThis ? 'active' : ''}`}
+                  disabled={!isSpeakingThis && speechPlayer.isMuted}
+                  onClick={() =>
+                    isSpeakingThis
+                      ? speechPlayer.stopSpeech()
+                      : void speechPlayer.speakEntry(
                           entry.id,
                           entry.text,
                           entry.speechAudio,
                           (audio) => onCacheSpeech(entry.id, audio),
                         )
-                      }
-                    >
-                      {entry.speechAudio ? 'Replay Voice' : 'Speak'}
-                    </button>
-                  )}
-                </div>
+                  }
+                >
+                  {isSpeakingThis ? 'Stop' : entry.speechAudio ? 'Replay' : 'Speak'}
+                </button>
               </div>
 
               {entry.recognizedTranscript && (
                 <div className="recognized-transcript">
-                  Heard: &ldquo;{entry.recognizedTranscript}&rdquo;
+                  &ldquo;{entry.recognizedTranscript}&rdquo;
                 </div>
               )}
 
-              {/* Explicit Unsupported Simulation Transparency Notice */}
               {entry.action?.type === 'UNSUPPORTED_SIMULATION' && (
                 <div className="unsupported-callout">
                   <div>
-                    <strong>Theoretical Explanation ({entry.action.requestedTopic}):</strong>{' '}
-                    {entry.action.reason} Current stage simulation was kept unchanged rather than
+                    <strong>Conceptual Only ({entry.action.requestedTopic}):</strong>{' '}
+                    {entry.action.reason} Active canvas experiment was preserved without
                     fabricating unsupported physics.
                   </div>
                   {entry.action.closestSupportedFamilyId &&
@@ -286,7 +398,7 @@ export function TutorDock({
                           onSwitchFamily(entry.action.closestSupportedFamilyId)
                         }
                       >
-                        Load Closest Supported Lab ({entry.action.closestSupportedFamilyId.replace('_', ' ')})
+                        Switch to {entry.action.closestSupportedFamilyId.replace('_', ' ')}
                       </button>
                     )}
                 </div>
@@ -296,7 +408,7 @@ export function TutorDock({
 
               {entry.keyInsight && (
                 <div className="key-insight-box">
-                  <span className="insight-label">Key Intuition</span>
+                  <span className="insight-label">Key Principle</span>
                   <span>{entry.keyInsight}</span>
                 </div>
               )}
@@ -323,74 +435,31 @@ export function TutorDock({
         {tutorLoading && (
           <div className="tutor-loading-row tabular">
             <span className="pulse-dot" />
-            Computing authoritative SI state &amp; consulting Gemini...
+            Recomputing SI state &amp; generating grounded explanation…
           </div>
         )}
         <div ref={feedEndRef} />
       </div>
 
-      {/* Multimodal Question Composer + Push-to-Talk Microphone Bar */}
-      {recorder.status === 'recording' || recorder.status === 'requesting_permission' ? (
-        <div className="voice-recording-bar tabular" role="region" aria-label="Voice Recording Active">
-          <div className="recording-indicator">
-            <span className="rec-dot" />
-            <span>
-              {recorder.status === 'requesting_permission'
-                ? 'Requesting microphone permission...'
-                : `Recording physics question · ${formatTimer(recorder.elapsedMs)} / ${formatTimer(recorder.maxDurationMs)}`}
-            </span>
-          </div>
-          <div className="recording-actions">
-            <button
-              type="button"
-              className="btn-rec-send"
-              disabled={recorder.status !== 'recording'}
-              onClick={recorder.stopAndSend}
-            >
-              Stop &amp; Send
-            </button>
-            <button
-              type="button"
-              className="btn-rec-cancel"
-              onClick={recorder.cancelRecording}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        <form className="composer-form" onSubmit={handleSubmit}>
-          <input
-            type="text"
-            className="composer-input"
-            placeholder="Ask a physics question or describe an experiment (e.g., 'Launch at 30 m/s at 60 deg on Mars')..."
-            maxLength={1400}
-            value={questionDraft}
-            onChange={(e) => setQuestionDraft(e.target.value)}
-            aria-label="Physics question or experiment prompt"
-          />
-          <button
-            type="button"
-            className="btn-mic"
-            disabled={!recorder.isSupported || tutorLoading}
-            onClick={() => void recorder.startRecording()}
-            title={
-              recorder.isSupported
-                ? 'Click to record a spoken physics question'
-                : 'Microphone recording unavailable in this browser'
-            }
-          >
-            Mic
-          </button>
-          <button
-            type="submit"
-            className="btn-ask"
-            disabled={!questionDraft.trim() || tutorLoading}
-          >
-            Ask Tutor
-          </button>
-        </form>
-      )}
-    </section>
+      {/* Compact Contextual Follow-Up Input */}
+      <form className="tutor-followup-form" onSubmit={handleFollowupSubmit}>
+        <input
+          type="text"
+          className="followup-input"
+          placeholder="Ask a follow-up about this state…"
+          maxLength={1400}
+          value={followupDraft}
+          onChange={(e) => setFollowupDraft(e.target.value)}
+          aria-label="Follow-up tutor question"
+        />
+        <button
+          type="submit"
+          className="btn-followup-send"
+          disabled={!followupDraft.trim() || tutorLoading}
+        >
+          Send
+        </button>
+      </form>
+    </aside>
   );
 }

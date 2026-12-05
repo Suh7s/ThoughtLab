@@ -51,7 +51,7 @@ const ProposedExperimentZodSchema = z
     familyId: z
       .enum(['projectile_motion', 'comparative_free_fall', 'inclined_plane'])
       .optional(),
-    title: z.string().trim().min(1).max(120).optional(),
+    title: z.string().trim().min(1).transform((title) => title.slice(0, 120)).optional(),
     params: z
       .object({
         gravityMpS2: finiteAnyNumber.optional(),
@@ -99,7 +99,7 @@ export const PrimaryModelTurnZodSchema = z
     keyInsight: z.string().trim().max(400).optional(),
     suggestedPrompts: z.array(z.string().trim().min(1).max(200)).max(6).default([]),
     resetPlayback: z.boolean().optional(),
-    proposedExperiment: ProposedExperimentZodSchema.optional(),
+    proposedExperiment: ProposedExperimentZodSchema.nullish(),
     visualizationPatch: VisualizationPatchZodSchema.optional(),
     seekTimeSec: finiteAnyNumber.optional(),
     autoPlay: z.boolean().optional(),
@@ -231,10 +231,38 @@ function buildFreeFallObjectCandidate(
   return candidate;
 }
 
+// For a direct setup command, explicit literal inputs outrank inferred model defaults.
+// Leave comparisons with mixed conditions, relative edits and conceptual questions to Gemini.
+function explicitSetupInputs(message: string) {
+  const text = message.trim();
+  if (!/^(?:(?:please|can you|could you)\s+)*(?:launch|throw|fire|drop|compare|simulate|run|set up)\b/i.test(text)
+    || /\b(?:not|never|instead|except|versus|vs|then|if|increase|decrease|reduce|double|halve)\b|n't\b/i.test(text)) {
+    return {};
+  }
+  const speeds = [...text.matchAll(/(?<![\w.+-])(\d+(?:\.\d+)?)\s*m\/s\b(?!\s*(?:\^|²|\/|squared))/gi)];
+  const speed = speeds.length === 1 ? speeds[0] : undefined;
+  const launchSpeed = speed && /\b(?:launch|throw|fire)\b/i.test(text)
+    && /(?:\bat|\bspeed(?:\s+of)?)\s*$/i.test(text.slice(0, speed.index))
+    ? Number(speed[1]) : undefined;
+  const angles = [...text.matchAll(/(?<![\w.+-])(-?\d+(?:\.\d+)?)\s*(?:°|degrees?\b)/gi)];
+  const launchAngle = angles.length === 1 && angles[0] && /\b(?:launch|throw|fire)\b/i.test(text)
+    ? Number(angles[0][1]) : undefined;
+  const heights = [...text.matchAll(/\bfrom\s+(?:a\s+)?(?:height\s+of\s+)?(\d+(?:\.\d+)?)\s*(?:m\b|met(?:er|re)s?\b)(?!\/)/gi)];
+  const height = heights.length === 1 && heights[0] ? Number(heights[0][1]) : undefined;
+  const sharedDrop = /\b(?:both|all)\b.*\bfrom\b|\band\b[^,;]*\b(?:dropped|released) from\b/i.test(text);
+  const dragOn = /\bwith (?:quadratic |air )?(?:drag|resistance)(?: enabled| on)?\b|\b(?:enable|turn on) (?:quadratic |air )?(?:drag|resistance)\b/i.test(text);
+  const dragOff = /\b(?:vacuum|without (?:air )?(?:drag|resistance)|(?:drag|resistance) (?:off|disabled))\b/i.test(text);
+  return {
+    launchSpeed, launchAngle, height, sharedDrop,
+    dragRegime: dragOn === dragOff ? undefined : dragOn ? 'quadratic_air_drag' as const : 'vacuum' as const,
+  };
+}
+
 function resolveCandidateExperimentConfig(
   mode: 'create' | 'update',
   proposed: z.infer<typeof ProposedExperimentZodSchema>,
   currentConfig: ExperimentConfig,
+  message: string,
 ):
   | { readonly status: 'valid'; readonly config: ExperimentConfig }
   | {
@@ -254,6 +282,7 @@ function resolveCandidateExperimentConfig(
     };
   }
 
+  const explicit = explicitSetupInputs(message);
   const rawParams = proposed.params ?? {};
 
   if (targetFamilyId === 'projectile_motion') {
@@ -285,6 +314,18 @@ function resolveCandidateExperimentConfig(
       });
     }
 
+    if (objectCandidates.length === 1 && (explicit.launchSpeed !== undefined ||
+        explicit.launchAngle !== undefined || explicit.height !== undefined)) {
+      const polar = explicit.launchSpeed !== undefined || explicit.launchAngle !== undefined;
+      objectCandidates = [{
+        ...(objectCandidates[0] as Partial<ProjectileBodyConfig>),
+        ...(polar && { velocityMode: 'polar' }),
+        ...(explicit.launchSpeed !== undefined && { launchSpeedMpS: explicit.launchSpeed }),
+        ...(explicit.launchAngle !== undefined && { launchAngleDeg: explicit.launchAngle }),
+        ...(explicit.height !== undefined && { y0M: explicit.height + groundHeightM }),
+      }];
+    }
+
     const candidate = {
       familyId: 'projectile_motion' as const,
       title:
@@ -296,7 +337,7 @@ function resolveCandidateExperimentConfig(
           PHYSICAL_CONSTANTS.EARTH_GRAVITY_M_S2,
         groundHeightM,
         dragRegime:
-          rawParams.dragRegime ??
+          explicit.dragRegime ?? rawParams.dragRegime ??
           baseProjectile?.params.dragRegime ??
           DEFAULT_PROJECTILE_CONFIG.params.dragRegime,
         airDensityKgM3:
@@ -346,6 +387,11 @@ function resolveCandidateExperimentConfig(
       });
     }
 
+    if (explicit.height !== undefined && explicit.sharedDrop) {
+      const y0M = groundHeightM + explicit.height;
+      objectCandidates = objectCandidates.map((body) => ({ ...(body as Partial<FreeFallBodyConfig>), y0M }));
+    }
+
     const candidate = {
       familyId: 'comparative_free_fall' as const,
       title:
@@ -357,7 +403,7 @@ function resolveCandidateExperimentConfig(
           PHYSICAL_CONSTANTS.EARTH_GRAVITY_M_S2,
         groundHeightM,
         dragRegime:
-          rawParams.dragRegime ??
+          explicit.dragRegime ?? rawParams.dragRegime ??
           baseFreeFall?.params.dragRegime ??
           DEFAULT_FREE_FALL_CONFIG.params.dragRegime,
         airDensityKgM3:
@@ -488,6 +534,7 @@ export function computeExperimentDiff(
 }
 
 export interface ValidatedPrimaryResolution {
+  readonly malformedOutput?: boolean;
   readonly kind: 'single_pass' | 'needs_grounding_pass';
   readonly action: ValidatedGeminiAction;
   readonly nextConfig: ExperimentConfig;
@@ -527,6 +574,7 @@ export function buildSafeValidationFallback(options: {
  * `ValidatedGeminiAction` without ever throwing or mutating state with out-of-range numbers.
  */
 export function parseAndValidatePrimaryTurn(options: {
+  readonly learnerMessage?: string;
   readonly rawText: string | undefined;
   readonly trigger: 'user_question' | 'parameter_change' | 'followup_question';
   readonly currentConfig: ExperimentConfig;
@@ -548,6 +596,7 @@ export function parseAndValidatePrimaryTurn(options: {
 }
 
 function parseAndValidatePrimaryTurnInner(options: {
+  readonly learnerMessage?: string;
   readonly rawText: string | undefined;
   readonly trigger: 'user_question' | 'parameter_change' | 'followup_question';
   readonly currentConfig: ExperimentConfig;
@@ -566,10 +615,10 @@ function parseAndValidatePrimaryTurnInner(options: {
   try {
     parsedJson = JSON.parse(rawText);
   } catch {
-    return buildSafeValidationFallback({
-      currentConfig,
-      reason: 'malformed JSON output from model',
-    });
+    return {
+      ...buildSafeValidationFallback({ currentConfig, reason: 'malformed JSON output from model' }),
+      malformedOutput: true,
+    };
   }
 
   const schemaCheck = PrimaryModelTurnZodSchema.safeParse(parsedJson);
@@ -744,6 +793,7 @@ function parseAndValidatePrimaryTurnInner(options: {
         'create',
         turn.proposedExperiment,
         currentConfig,
+        options.learnerMessage ?? recognizedTranscript ?? '',
       );
       if (resolved.status === 'unsupported_family') {
         const reason = `The '${resolved.requestedFamilyId}' simulation module is planned for a subsequent milestone and is not yet active in the deterministic physics engine; keeping your current canvas intact while explaining the physics conceptually.`;
@@ -804,6 +854,7 @@ function parseAndValidatePrimaryTurnInner(options: {
         'update',
         turn.proposedExperiment,
         currentConfig,
+        options.learnerMessage ?? recognizedTranscript ?? '',
       );
       if (resolved.status === 'unsupported_family') {
         const reason = `The '${resolved.requestedFamilyId}' simulation module is planned for a subsequent milestone and is not yet active in the deterministic physics engine; keeping your current canvas intact while explaining the physics conceptually.`;

@@ -5,11 +5,17 @@ import type {
   GraphKind,
   SimulationMeasurements,
 } from '../../shared/index.js';
-import { OBJECT_COLOR_PALETTE } from '../visualization/vectorScaling';
+import {
+  OBJECT_COLOR_PALETTE,
+  REFERENCE_TRAJECTORY_COLOR,
+  VECTOR_COLORS,
+} from '../visualization/vectorScaling';
 
 export interface TelemetryAndPlotsProps {
   readonly measurements: SimulationMeasurements;
+  readonly previousMeasurements?: SimulationMeasurements;
   readonly trajectory: ExperimentTrajectoryData;
+  readonly previousTrajectory?: ExperimentTrajectoryData;
   readonly simulationTimeSec: number;
   readonly selectedObjectId: string;
   readonly activeGraph: GraphKind;
@@ -19,11 +25,15 @@ export interface TelemetryAndPlotsProps {
   readonly onScrubTime: (timeSec: number) => void;
 }
 
-const GRAPH_TABS: readonly { readonly id: GraphKind; readonly label: string; readonly unit: string }[] = [
+const GRAPH_TABS: readonly {
+  readonly id: GraphKind;
+  readonly label: string;
+  readonly unit: string;
+}[] = [
   { id: 'height_vs_time', label: 'y(t) Height', unit: 'm' },
-  { id: 'vertical_velocity_vs_time', label: 'v_y(t) Vert. Vel', unit: 'm/s' },
+  { id: 'vertical_velocity_vs_time', label: 'v_y(t) Vel', unit: 'm/s' },
   { id: 'speed_vs_time', label: '|v|(t) Speed', unit: 'm/s' },
-  { id: 'energy_vs_time', label: 'K, U, E Energy', unit: 'J' },
+  { id: 'energy_vs_time', label: 'E(t) Energy', unit: 'J' },
 ];
 
 function fmt(val: number | undefined, digits = 2): string {
@@ -31,9 +41,36 @@ function fmt(val: number | undefined, digits = 2): string {
   return val.toFixed(digits);
 }
 
+function renderDeltaChip(
+  current: number | undefined,
+  previous: number | undefined,
+  unit: string,
+  digits = 2,
+) {
+  if (
+    current === undefined ||
+    previous === undefined ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(previous)
+  ) {
+    return null;
+  }
+  const diff = current - previous;
+  if (Math.abs(diff) < 1e-3) return null;
+  const sign = diff > 0 ? '+' : '';
+  return (
+    <span className={`delta-chip ${diff > 0 ? 'delta-up' : 'delta-down'}`} title={`Was ${previous.toFixed(digits)} ${unit}`}>
+      {sign}
+      {diff.toFixed(digits)} {unit}
+    </span>
+  );
+}
+
 export function TelemetryAndPlots({
   measurements,
+  previousMeasurements,
   trajectory,
+  previousTrajectory,
   simulationTimeSec,
   selectedObjectId,
   activeGraph,
@@ -47,6 +84,10 @@ export function TelemetryAndPlots({
   const focusedSummary = focusedObj
     ? measurements.objectSummaries.find((s) => s.objectId === focusedObj.objectId)
     : measurements.objectSummaries[0];
+
+  const prevSummary =
+    previousMeasurements?.objectSummaries.find((s) => s.objectId === focusedObj?.objectId) ??
+    previousMeasurements?.objectSummaries[0];
 
   const accelMag = focusedObj
     ? Math.hypot(focusedObj.accelerationMpS2.x, focusedObj.accelerationMpS2.y)
@@ -63,23 +104,26 @@ export function TelemetryAndPlots({
 
   // Compute SVG Plot Geometry & Series strictly from generateExperimentTrajectory samples
   const plotData = useMemo(() => {
-    const W = 520;
+    const W = 500;
     const H = 178;
-    const padL = 48;
-    const padR = 16;
-    const padT = 16;
-    const padB = 28;
+    const padL = 46;
+    const padR = 14;
+    const padT = 14;
+    const padB = 26;
     const pw = W - padL - padR;
     const ph = H - padT - padB;
 
-    const maxT = Math.max(0.1, trajectory.totalDurationSec || measurements.totalDurationSec || 1);
+    const curMaxT = trajectory.totalDurationSec || measurements.totalDurationSec || 1;
+    const prevMaxT = previousTrajectory?.totalDurationSec ?? 0;
+    const maxT = Math.max(0.1, curMaxT, prevMaxT);
     const samples = trajectory.samples;
 
     interface PlotSeries {
       readonly id: string;
       readonly label: string;
       readonly color: string;
-      readonly dashed?: boolean;
+      readonly dashed?: string;
+      readonly opacity?: number;
       readonly values: readonly { readonly t: number; readonly y: number }[];
     }
 
@@ -99,28 +143,70 @@ export function TelemetryAndPlots({
           eVals.push({ t: s.timeSec, y: st.mechanicalEnergyJ });
         }
         series.push(
-          { id: 'energy-E', label: 'Total E = K + U', color: '#10B981', values: eVals },
-          { id: 'energy-K', label: 'Kinetic K', color: '#38BDF8', values: kVals },
-          { id: 'energy-U', label: 'Potential U', color: '#F59E0B', dashed: true, values: uVals },
+          { id: 'energy-E', label: 'Total E = K + U', color: '#3B82F6', values: eVals },
+          { id: 'energy-K', label: 'Kinetic K', color: VECTOR_COLORS.velocity, values: kVals },
+          {
+            id: 'energy-U',
+            label: 'Potential U',
+            color: VECTOR_COLORS.acceleration,
+            dashed: '5 3',
+            values: uVals,
+          },
         );
       }
     } else {
-      const refObjects = measurements.objects.length > 0 ? measurements.objects : (samples[0]?.objects ?? []);
+      // Optional reference curve from previousCommittedConfig in muted gray dashed (#64748B)
+      if (previousTrajectory && previousTrajectory.samples.length > 1) {
+        const prevObjId = previousTrajectory.samples[0]?.objects[0]?.objectId;
+        if (prevObjId) {
+          const refVals: { t: number; y: number }[] = [];
+          for (const s of previousTrajectory.samples) {
+            const st = s.objects.find((o) => o.objectId === prevObjId);
+            if (!st) continue;
+            const y =
+              activeGraph === 'height_vs_time'
+                ? st.positionM.y
+                : activeGraph === 'vertical_velocity_vs_time'
+                  ? st.velocityMpS.y
+                  : st.speedMpS;
+            refVals.push({ t: s.timeSec, y });
+          }
+          series.push({
+            id: 'ref-prior',
+            label: 'Prior rev',
+            color: REFERENCE_TRAJECTORY_COLOR,
+            dashed: '5 4',
+            opacity: 0.72,
+            values: refVals,
+          });
+        }
+      }
+
+      const refObjects =
+        measurements.objects.length > 0 ? measurements.objects : (samples[0]?.objects ?? []);
       for (const obj of refObjects) {
         const vals: { t: number; y: number }[] = [];
         for (const s of samples) {
           const st = s.objects.find((o) => o.objectId === obj.objectId);
           if (!st) continue;
-          let y = 0;
-          if (activeGraph === 'height_vs_time') y = st.positionM.y;
-          else if (activeGraph === 'vertical_velocity_vs_time') y = st.velocityMpS.y;
-          else y = st.speedMpS;
+          const y =
+            activeGraph === 'height_vs_time'
+              ? st.positionM.y
+              : activeGraph === 'vertical_velocity_vs_time'
+                ? st.velocityMpS.y
+                : st.speedMpS;
           vals.push({ t: s.timeSec, y });
         }
+        const pal = OBJECT_COLOR_PALETTE[obj.colorToken];
+        const curveColor =
+          obj.colorToken === 'primary' && activeGraph !== 'height_vs_time'
+            ? VECTOR_COLORS.velocity
+            : pal.fill;
         series.push({
           id: obj.objectId,
           label: obj.label,
-          color: OBJECT_COLOR_PALETTE[obj.colorToken].fill,
+          color: curveColor,
+          dashed: pal.trailDash,
           values: vals,
         });
       }
@@ -142,13 +228,17 @@ export function TelemetryAndPlots({
         }
       }
     }
-    if (activeGraph === 'height_vs_time' || activeGraph === 'speed_vs_time' || activeGraph === 'energy_vs_time') {
+    if (
+      activeGraph === 'height_vs_time' ||
+      activeGraph === 'speed_vs_time' ||
+      activeGraph === 'energy_vs_time'
+    ) {
       minY = Math.min(0, minY);
     }
     if (Math.abs(maxY - minY) < 1e-3) {
       maxY = minY + 10;
     } else {
-      const margin = (maxY - minY) * 0.08;
+      const margin = (maxY - minY) * 0.09;
       maxY += margin;
       if (minY < 0) minY -= margin;
     }
@@ -180,65 +270,24 @@ export function TelemetryAndPlots({
       zeroLineV,
       polylines,
     };
-  }, [trajectory, measurements, activeGraph, focusedObj, simulationTimeSec]);
+  }, [
+    trajectory,
+    previousTrajectory,
+    measurements,
+    activeGraph,
+    focusedObj,
+    simulationTimeSec,
+  ]);
 
   const activeGraphMeta = GRAPH_TABS.find((g) => g.id === activeGraph) ?? GRAPH_TABS[0]!;
 
-  // Fallback symbolic formulas when scaffold returns empty equations array
-  const fallbackSymbolicEquations =
-    measurements.familyId === 'comparative_free_fall'
-      ? [
-          {
-            id: 'ff-y',
-            title: 'Vertical Position (Vacuum)',
-            plainText: 'y(t) = y_0 + v_{y0} t - (1/2) g t^2',
-          },
-          {
-            id: 'ff-vy',
-            title: 'Vertical Velocity',
-            plainText: 'v_y(t) = v_{y0} - g t',
-          },
-          {
-            id: 'ff-fg',
-            title: 'Gravitational Weight & Net Force',
-            plainText: 'F_g = -m g j,  F_net = F_g + F_d',
-          },
-          {
-            id: 'ff-e',
-            title: 'Mechanical Energy',
-            plainText: 'E = K + U = (1/2) m |v|^2 + m g (y - y_ground)',
-          },
-        ]
-      : [
-          {
-            id: 'pm-x',
-            title: 'Horizontal Kinematics',
-            plainText: 'x(t) = x_0 + v_{x0} t',
-          },
-          {
-            id: 'pm-y',
-            title: 'Vertical Kinematics',
-            plainText: 'y(t) = y_0 + v_{y0} t - (1/2) g t^2',
-          },
-          {
-            id: 'pm-vy',
-            title: 'Vertical Velocity',
-            plainText: 'v_y(t) = v_{y0} - g t',
-          },
-          {
-            id: 'pm-fg-e',
-            title: 'Weight & Mechanical Energy',
-            plainText: 'F_g = m g,  E = (1/2) m |v|^2 + m g (y - y_ground)',
-          },
-        ];
-
   return (
-    <div className="telemetry-grid">
-      {/* Live Instantaneous SI Telemetry & Flight Summary */}
-      <section className="panel-card" aria-label="Quantitative SI Telemetry">
+    <section className="analysis-bottom-grid" aria-label="Bottom Scientific Analysis Region">
+      {/* Column 1: Live SI Readouts + Whole-Trajectory Summary with Before/After Deltas */}
+      <div className="panel-card">
         <div className="panel-card-header">
           <h3 className="panel-heading">
-            Live SI Readouts {focusedObj ? `— ${focusedObj.label}` : ''}
+            SI Telemetry {focusedObj ? `· ${focusedObj.label}` : ''}
           </h3>
           <span className="meta-pill tabular">t = {fmt(measurements.sampleTimeSec)} s</span>
         </div>
@@ -252,36 +301,25 @@ export function TelemetryAndPlots({
           </div>
           <div className="readout-cell">
             <span className="cell-label">Velocity (v_x, v_y)</span>
-            <span className="cell-val" style={{ color: 'var(--vec-velocity)' }}>
+            <span className="cell-val" style={{ color: VECTOR_COLORS.velocity }}>
               ({fmt(focusedObj?.velocityMpS.x)}, {fmt(focusedObj?.velocityMpS.y)}) m/s
             </span>
           </div>
           <div className="readout-cell">
-            <span className="cell-label">Speed |v|</span>
-            <span className="cell-val" style={{ color: 'var(--vec-velocity)' }}>
-              {fmt(focusedObj?.speedMpS)} m/s
+            <span className="cell-label">Speed |v| &amp; Accel |a|</span>
+            <span className="cell-val">
+              <span style={{ color: VECTOR_COLORS.velocity }}>{fmt(focusedObj?.speedMpS)} m/s</span>
+              {' · '}
+              <span style={{ color: '#C084FC' }}>{fmt(accelMag)} m/s²</span>
             </span>
           </div>
           <div className="readout-cell">
-            <span className="cell-label">Accel |a|</span>
-            <span className="cell-val" style={{ color: 'var(--vec-acceleration)' }}>
-              {fmt(accelMag)} m/s²
-            </span>
-          </div>
-          <div className="readout-cell">
-            <span className="cell-label">Weight |F_g| = mg</span>
-            <span className="cell-val" style={{ color: 'var(--vec-gravity)' }}>
-              {fmt(weightMag)} N
-            </span>
-          </div>
-          <div className="readout-cell">
-            <span className="cell-label">
-              {measurements.dragRegime === 'quadratic_air_drag' ? 'Drag |F_d| / |F_net|' : 'Net Force |F_net|'}
-            </span>
-            <span className="cell-val" style={{ color: 'var(--vec-force)' }}>
+            <span className="cell-label">Forces |F_g| / |F_net|</span>
+            <span className="cell-val" style={{ color: VECTOR_COLORS.gravity_force }}>
+              {fmt(weightMag)} N / {fmt(netForceMag)} N
               {measurements.dragRegime === 'quadratic_air_drag'
-                ? `${fmt(dragMag)} / ${fmt(netForceMag)} N`
-                : `${fmt(netForceMag)} N`}
+                ? ` (|F_d|=${fmt(dragMag)})`
+                : ''}
             </span>
           </div>
           <div className="readout-cell">
@@ -292,46 +330,64 @@ export function TelemetryAndPlots({
           </div>
           <div className="readout-cell">
             <span className="cell-label">Mechanical E = K + U</span>
-            <span className="cell-val" style={{ color: '#10B981' }}>
+            <span className="cell-val" style={{ color: '#93C5FD' }}>
               {fmt(focusedObj?.mechanicalEnergyJ, 1)} J
             </span>
           </div>
         </div>
 
-        {/* Trajectory Summary Row */}
         {focusedSummary && (
-          <div className="summary-strip tabular">
-            <span>
-              <strong>t_impact:</strong> {fmt(focusedSummary.impactTimeSec)} s
-            </span>
-            <span>
-              <strong>t_apex:</strong> {fmt(focusedSummary.apexTimeSec)} s
-            </span>
-            <span>
-              <strong>y_max:</strong> {fmt(focusedSummary.maxHeightM)} m
-            </span>
-            <span>
-              <strong>Range Δx:</strong> {fmt(focusedSummary.horizontalRangeM)} m
-            </span>
-            <span>
-              <strong>v_impact:</strong> {fmt(focusedSummary.impactSpeedMpS)} m/s
-            </span>
+          <div className="summary-metrics-grid tabular">
+            <div className="summary-metric-item">
+              <span className="sm-label">Range Δx</span>
+              <span className="sm-val">
+                {fmt(focusedSummary.horizontalRangeM)} m{' '}
+                {renderDeltaChip(
+                  focusedSummary.horizontalRangeM,
+                  prevSummary?.horizontalRangeM,
+                  'm',
+                )}
+              </span>
+            </div>
+            <div className="summary-metric-item">
+              <span className="sm-label">Peak y_max</span>
+              <span className="sm-val">
+                {fmt(focusedSummary.maxHeightM)} m{' '}
+                {renderDeltaChip(focusedSummary.maxHeightM, prevSummary?.maxHeightM, 'm')}
+              </span>
+            </div>
+            <div className="summary-metric-item">
+              <span className="sm-label">Flight t_impact</span>
+              <span className="sm-val">
+                {fmt(focusedSummary.impactTimeSec)} s{' '}
+                {renderDeltaChip(focusedSummary.impactTimeSec, prevSummary?.impactTimeSec, 's')}
+              </span>
+            </div>
+            <div className="summary-metric-item">
+              <span className="sm-label">Impact |v|</span>
+              <span className="sm-val">
+                {fmt(focusedSummary.impactSpeedMpS)} m/s{' '}
+                {renderDeltaChip(
+                  focusedSummary.impactSpeedMpS,
+                  prevSummary?.impactSpeedMpS,
+                  'm/s',
+                )}
+              </span>
+            </div>
           </div>
         )}
 
-        {/* Side-by-Side Comparison Table when 2+ Objects Exist */}
         {measurements.objectSummaries.length > 1 && (
           <div className="comparison-table-wrap tabular">
             <table className="comparison-table">
               <thead>
                 <tr>
-                  <th>Object</th>
-                  <th>m (kg)</th>
-                  <th>t_impact (s)</th>
-                  <th>y_max (m)</th>
-                  <th>Δx (m)</th>
-                  <th>v_impact (m/s)</th>
-                  <th>|F_g| (N)</th>
+                  <th>Body</th>
+                  <th>m</th>
+                  <th>t_imp</th>
+                  <th>y_max</th>
+                  <th>Δx</th>
+                  <th>|F_g|</th>
                 </tr>
               </thead>
               <tbody>
@@ -344,12 +400,11 @@ export function TelemetryAndPlots({
                       onClick={() => onSelectObject(s.objectId)}
                     >
                       <td>{s.label}</td>
-                      <td>{fmt(s.massKg, 2)}</td>
-                      <td>{fmt(s.impactTimeSec, 2)}</td>
-                      <td>{fmt(s.maxHeightM, 2)}</td>
-                      <td>{fmt(s.horizontalRangeM, 2)}</td>
-                      <td>{fmt(s.impactSpeedMpS, 2)}</td>
-                      <td>{fmt(s.weightMagnitudeN, 1)}</td>
+                      <td>{fmt(s.massKg, 1)}kg</td>
+                      <td>{fmt(s.impactTimeSec, 2)}s</td>
+                      <td>{fmt(s.maxHeightM, 1)}m</td>
+                      <td>{fmt(s.horizontalRangeM, 1)}m</td>
+                      <td>{fmt(s.weightMagnitudeN, 1)}N</td>
                     </tr>
                   );
                 })}
@@ -357,12 +412,44 @@ export function TelemetryAndPlots({
             </table>
           </div>
         )}
-      </section>
+      </div>
 
-      {/* Synchronized Scientific SVG Plot */}
-      <section className="panel-card" aria-label="Synchronized Time-Series Plot">
+      {/* Column 2: Governing Equations & Model Scope */}
+      <div className="panel-card">
+        <div className="panel-card-header">
+          <h3 className="panel-heading">Governing Equations &amp; Assumptions</h3>
+        </div>
+        <div className="equation-list tabular">
+          {measurements.equations.slice(0, 4).map((eq) => (
+            <div key={eq.id} className="equation-item">
+              <div className="eq-title">{eq.title}</div>
+              <div className="eq-formula">{eq.plainText}</div>
+              {eq.substitutedText && (
+                <div className="eq-substituted">{eq.substitutedText}</div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <ul className="assumptions-list">
+          {measurements.assumptions.slice(0, 2).map((a) => (
+            <li key={a.id}>
+              <strong>{a.label}:</strong> {a.description}
+            </li>
+          ))}
+          {activeCapability?.modelLimitations[0] && (
+            <li className="limitation-item">
+              <span className="limitation-tag">Scope</span>
+              {activeCapability.modelLimitations[0]}
+            </li>
+          )}
+        </ul>
+      </div>
+
+      {/* Column 3: Synchronized Scientific Time-Series Plot */}
+      <div className="panel-card">
         <div className="panel-card-header plot-header">
-          <h3 className="panel-heading">Time-Series Plot ({activeGraphMeta.unit} vs. s)</h3>
+          <h3 className="panel-heading">Plot ({activeGraphMeta.unit} vs. t)</h3>
           <div className="plot-tabs" role="tablist" aria-label="Scientific Graph Mode">
             {GRAPH_TABS.map((tab) => (
               <button
@@ -399,28 +486,26 @@ export function TelemetryAndPlots({
             y={plotData.padT}
             width={plotData.pw}
             height={plotData.ph}
-            fill="#0B101B"
-            stroke="rgba(148, 163, 184, 0.18)"
+            fill="#0A111C"
+            stroke="rgba(148, 163, 184, 0.2)"
           />
 
-          {/* Zero reference horizontal line when domain spans 0 */}
           {plotData.zeroLineV !== null && (
             <line
               x1={plotData.padL}
               y1={plotData.zeroLineV}
               x2={plotData.padL + plotData.pw}
               y2={plotData.zeroLineV}
-              stroke="rgba(148, 163, 184, 0.25)"
+              stroke="rgba(148, 163, 184, 0.24)"
               strokeDasharray="3 3"
             />
           )}
 
-          {/* Y-Axis Min / Mid / Max Labels */}
           <text
             x={plotData.padL - 6}
             y={plotData.padT + 8}
             textAnchor="end"
-            fill="#94A3B8"
+            fill="#9AA6B8"
             fontSize="9.5"
             fontFamily="var(--font-mono)"
           >
@@ -440,19 +525,18 @@ export function TelemetryAndPlots({
             x={plotData.padL - 6}
             y={plotData.padT + plotData.ph}
             textAnchor="end"
-            fill="#94A3B8"
+            fill="#9AA6B8"
             fontSize="9.5"
             fontFamily="var(--font-mono)"
           >
             {plotData.minY.toFixed(1)}
           </text>
 
-          {/* X-Axis Time Labels */}
           <text
             x={plotData.padL}
             y={plotData.padT + plotData.ph + 16}
             textAnchor="start"
-            fill="#94A3B8"
+            fill="#9AA6B8"
             fontSize="9.5"
             fontFamily="var(--font-mono)"
           >
@@ -472,14 +556,13 @@ export function TelemetryAndPlots({
             x={plotData.padL + plotData.pw}
             y={plotData.padT + plotData.ph + 16}
             textAnchor="end"
-            fill="#94A3B8"
+            fill="#9AA6B8"
             fontSize="9.5"
             fontFamily="var(--font-mono)"
           >
             {plotData.maxT.toFixed(2)} s
           </text>
 
-          {/* Data Curves */}
           {plotData.polylines.map((s) =>
             s.points.length > 0 ? (
               <polyline
@@ -487,8 +570,9 @@ export function TelemetryAndPlots({
                 points={s.points}
                 fill="none"
                 stroke={s.color}
-                strokeWidth="2"
-                strokeDasharray={s.dashed ? '4 3' : undefined}
+                strokeOpacity={s.opacity ?? 1}
+                strokeWidth="2.1"
+                strokeDasharray={s.dashed}
               />
             ) : null,
           )}
@@ -499,8 +583,8 @@ export function TelemetryAndPlots({
             y1={plotData.padT}
             x2={plotData.playheadU}
             y2={plotData.padT + plotData.ph}
-            stroke="#F8FAFC"
-            strokeOpacity="0.78"
+            stroke="#F4F7FB"
+            strokeOpacity="0.82"
             strokeWidth="1.3"
             strokeDasharray="2 2"
           />
@@ -514,51 +598,10 @@ export function TelemetryAndPlots({
                 {s.label}
               </span>
             ))}
-            <span className="plot-hint">Click graph to scrub t</span>
+            <span className="plot-hint">Click plot to scrub t</span>
           </div>
         )}
-      </section>
-
-      {/* Governing Equations & Scientific Assumptions */}
-      <section className="panel-card equations-assumptions-card" aria-label="Governing Equations and Physical Assumptions">
-        <div className="eq-column">
-          <h3 className="panel-heading">Governing Equations</h3>
-          <div className="equation-list tabular">
-            {(measurements.equations.length > 0
-              ? measurements.equations
-              : fallbackSymbolicEquations
-            ).map((eq) => (
-              <div key={eq.id} className="equation-item">
-                <div className="eq-title">{eq.title}</div>
-                <div className="eq-formula">{eq.plainText}</div>
-                {'substitutedText' in eq && eq.substitutedText && (
-                  <div className="eq-substituted">{eq.substitutedText}</div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="assumptions-column">
-          <h3 className="panel-heading">Physical Assumptions &amp; Model Scope</h3>
-          <ul className="assumptions-list">
-            {measurements.assumptions.map((a) => (
-              <li key={a.id}>
-                <strong>{a.label}</strong>
-                {a.mathematicalForm ? (
-                  <span className="tabular eq-inline"> ({a.mathematicalForm})</span>
-                ) : null}
-                : {a.description}
-              </li>
-            ))}
-            {activeCapability?.modelLimitations.map((lim) => (
-              <li key={lim} className="limitation-item">
-                <span className="limitation-tag">Boundary</span> {lim}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-    </div>
+      </div>
+    </section>
   );
 }

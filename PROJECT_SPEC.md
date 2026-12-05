@@ -122,18 +122,22 @@ Complete **P0** end-to-end and verify before starting **P1**. Never fabricate si
 
 ## 6. Design System — Modern Scientific Workstation
 
-- **Visual Centerpiece**: Large interactive physics stage (60–65% viewport area on desktop) flanked by precision parameter controls, live telemetry/equations, and the grounded Gemini Tutor dock.
-- **Palette**:
-  - Canvas / Deep Foundation: `#0A0E17` (deep navy-graphite) and `#101726` (elevated instrument panel)
-  - Secondary Surface: `#162033`
-  - Hairline Borders: `rgba(148, 163, 184, 0.16)`
-  - Primary Accent (Restrained Cobalt): `#3B82F6` / `#2563EB`
-  - Typography: Primary `#F1F5F9`, Secondary `#94A3B8`, Muted `#64748B`, Monospace tabular numerals (`font-variant-numeric: tabular-nums`) for all readouts and equations.
-- **Consistent Scientific Vector Colors**:
-  - Velocity $\vec{v}$: Cyan / Sky `#38BDF8`
-  - Acceleration $\vec{a}$: Amber `#F59E0B`
-  - Net / Applied / Component Forces $\vec{F}$: Emerald `#10B981` (Gravity $\vec{F}_g$: Coral/Rose `#FB7185`, Normal/Drag distinct secondary markers with clear legend)
-- **Anti-Patterns**: No neon gradients, glowing glassmorphism cards, decorative cartoons, marketing hero banners, or meaningless charts.
+- **Layout Architecture**:
+  - **First Screen = Actual Workstation** (never a marketing landing page).
+  - **Desktop**: Compact product header -> prominent top natural-language Question Composer (with integrated microphone states `idle`/`listening`/`processing`/`speaking`/`error`, cancel/stop/mute/replay, and starter curiosity pills) -> 3-column workbench (`230–270px` left Parameter Panel + large central dominant Simulation Canvas + `300–360px` right Contextual Gemini Tutor) -> Bottom Scientific Analysis Region (measurements with before/after deltas, governing equations, and synchronized graphs).
+  - **Responsive / Mobile**: Collapsible panels or workspace tabs (`Stage`, `Parameters`, `Tutor`, `Analysis`) preserving full canvas legibility.
+- **Palette & Semantic Vector Visuals (Color + Line Style)**:
+  - Main Background: Deep Graphite `#0C1017`
+  - Panels: `#121923` (Elevated: `#182230`)
+  - Scientific Canvas: `#0A111C`
+  - Borders: Muted Slate `rgba(148, 163, 184, 0.18)`
+  - Primary Accent: Restrained Electric Cobalt `#3B82F6`
+  - Typography: Primary near-white `#F4F7FB`, Secondary accessible cool gray `#9AA6B8`, tabular numerals (`font-variant-numeric: tabular-nums`).
+  - **Gravity & Force Vectors ($\vec{F}_g, \vec{F}_{\text{net}}, \vec{F}_d$)**: Coral/Red `#F87171` / `#FB7185` (distinct force arrowhead + semantic label)
+  - **Velocity Vectors ($\vec{v}, v_x, v_y$)**: Green `#22C55E` / `#34D399` (solid $\vec{v}$ + dashed orthogonal components)
+  - **Acceleration Vectors ($\vec{a}$)**: Distinct Purple `#A855F7` / `#C084FC` (distinct dash-dot/accented shaft + label)
+  - **Active Trajectory**: Electric Blue `#3B82F6`; **Reference / Before Trajectory**: Muted Gray Dashed `#64748B`
+- **Anti-Patterns**: Avoid heavy blur, excessive glow, glassmorphism, overly rounded generic chatbot cards, gradient-heavy AI aesthetics, or distorting physical vector angles.
 
 ---
 
