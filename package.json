@@ -15,7 +15,8 @@
     "start": "node dist/server/server/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "smoke": "node scripts/smoke-check.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",

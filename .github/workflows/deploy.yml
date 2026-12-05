@@ -1,0 +1,148 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      verify_gemini:
+        description: 'Require live geminiConfigured=true in post-deploy smoke check'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-cloud-run-production
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'justbuildlah26sin-6586' }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'asia-southeast1' }}
+  CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'thoughtlab' }}
+  GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+  GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts' }}
+  GEMINI_SECRET_NAME: ${{ vars.GEMINI_SECRET_NAME || 'thoughtlab-gemini-api-key' }}
+
+jobs:
+  pre-deploy-gate:
+    name: Pre-Deploy Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    name: Build, Deploy & Smoke-Verify Cloud Run
+    needs: [pre-deploy-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_WIF: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
+      HAS_SA_KEY: ${{ secrets.GCP_SA_KEY != '' }}
+    steps:
+      - name: Check Cloud Run deploy credentials
+        id: check_creds
+        run: |
+          if [ "$HAS_WIF" = "true" ] || [ "$HAS_SA_KEY" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Cloud Run Auto-Deploy Pending GitHub-to-GCP Auth"
+              echo ""
+              echo "Pre-deploy quality gate passed (\`typecheck\`, \`test\`, \`build\`)."
+              echo ""
+              echo "To enable automated deploys on every push to \`main\`, configure **either**:"
+              echo "1. **Workload Identity Federation (Recommended)**: set repo variables \`GCP_WORKLOAD_IDENTITY_PROVIDER\` and \`GCP_SERVICE_ACCOUNT\`, **or**"
+              echo "2. **Cloud Build GitHub Trigger**: connect \`Suh7s/ThoughtLab\` to \`cloudbuild.yaml\` in GCP Console."
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::Manual deploy requested, but neither GCP WIF variables nor GCP_SA_KEY secret are configured."
+              exit 1
+            fi
+          fi
+
+      - name: Checkout repository
+        if: steps.check_creds.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: steps.check_creds.outputs.configured == 'true' && env.HAS_WIF == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Authenticate to Google Cloud (Service Account Key fallback)
+        if: steps.check_creds.outputs.configured == 'true' && env.HAS_WIF != 'true' && env.HAS_SA_KEY == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        if: steps.check_creds.outputs.configured == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+      - name: Deploy container to Cloud Run
+        if: steps.check_creds.outputs.configured == 'true'
+        id: deploy_run
+        run: |
+          gcloud run deploy "$CLOUD_RUN_SERVICE" \
+            --source . \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --allow-unauthenticated \
+            --max-instances=4 \
+            --set-env-vars="GEMINI_MODEL=${GEMINI_MODEL},GEMINI_TTS_MODEL=${GEMINI_TTS_MODEL}" \
+            --set-secrets="GEMINI_API_KEY=${GEMINI_SECRET_NAME}:latest" \
+            --quiet
+
+          SERVICE_URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --format="value(status.url)")
+          echo "url=$SERVICE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 22 for post-deploy smoke test
+        if: steps.check_creds.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Post-deploy HTTPS smoke verification
+        if: steps.check_creds.outputs.configured == 'true'
+        run: |
+          REQUIRE_FLAG=""
+          if [ "${{ github.event.inputs.verify_gemini }}" != "false" ]; then
+            REQUIRE_FLAG="--require-gemini"
+          fi
+          node scripts/smoke-check.mjs \
+            --url "${{ steps.deploy_run.outputs.url }}" \
+            --skip-healthz \
+            $REQUIRE_FLAG
+
+          {
+            echo "### Deployed ThoughtLab to Google Cloud Run"
+            echo ""
+            echo "- **URL**: ${{ steps.deploy_run.outputs.url }}"
+            echo "- **Project**: \`$GCP_PROJECT_ID\` (\`$GCP_REGION\`)"
+            echo "- **Commit**: \`${{ github.sha }}\`"
+            echo "- **Model**: \`$GEMINI_MODEL\` (Secret Manager: \`$GEMINI_SECRET_NAME:latest\`)"
+            echo "- **Smoke Check**: PASS (\`/\`, \`/api/health\`, \`/api/capabilities\`, CSP & headers, validation boundary)"
+          } >> "$GITHUB_STEP_SUMMARY"

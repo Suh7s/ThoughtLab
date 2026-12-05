@@ -1,0 +1,85 @@
+# Google Cloud Build native CI/CD pipeline for ThoughtLab.
+# Attach this file to a Cloud Build GitHub Trigger on `main` for keyless auto-deploy.
+
+substitutions:
+  _REGION: asia-southeast1
+  _SERVICE: thoughtlab
+  _REPO: cloud-run-source-deploy
+  _GEMINI_MODEL: gemini-3.5-flash-lite
+  _GEMINI_TTS_MODEL: gemini-2.5-flash-preview-tts
+  _GEMINI_SECRET: thoughtlab-gemini-api-key
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  # 1. Deterministic quality, physics, security & build gate
+  - id: verify
+    name: node:22-bookworm-slim
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        npm ci
+        npm run typecheck
+        npm test
+        npm run build
+
+  # 2. Build multi-stage non-root production image tagged by commit SHA
+  - id: build-image
+    name: gcr.io/cloud-builders/docker
+    waitFor: [verify]
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest
+      - .
+
+  # 3. Push immutable image tags to Artifact Registry
+  - id: push-image
+    name: gcr.io/cloud-builders/docker
+    waitFor: [build-image]
+    args:
+      - push
+      - --all-tags
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}
+
+  # 4. Deploy immutable SHA revision to Cloud Run with Secret Manager binding
+  - id: deploy-cloud-run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: [push-image]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+      - --region=${_REGION}
+      - --allow-unauthenticated
+      - --max-instances=4
+      - --set-env-vars=GEMINI_MODEL=${_GEMINI_MODEL},GEMINI_TTS_MODEL=${_GEMINI_TTS_MODEL}
+      - --set-secrets=GEMINI_API_KEY=${_GEMINI_SECRET}:latest
+      - --quiet
+
+  # 5. Live post-deploy HTTPS smoke test against the rolled-out service URL
+  - id: smoke-verify
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: [deploy-cloud-run]
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        SERVICE_URL=$(gcloud run services describe "${_SERVICE}" \
+          --region="${_REGION}" \
+          --format="value(status.url)")
+        echo "Verifying live deployment at $${SERVICE_URL}"
+        curl -fsS "$${SERVICE_URL}/api/health" | grep -q '"status":"ok"'
+        curl -fsS "$${SERVICE_URL}/api/capabilities" | grep -q '"geminiConfigured":true'
+        curl -fsS "$${SERVICE_URL}/" | grep -q 'ThoughtLab'
+        echo "PASS: Cloud Run live smoke check succeeded."
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest

@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Physics & API Tests, Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (reproducible)
+        run: npm ci
+
+      - name: TypeScript strict typecheck (client + NodeNext server)
+        run: npm run typecheck
+
+      - name: Run automated test suite (physics, server, client)
+        run: npm test
+
+      - name: Build production client bundle and server
+        run: npm run build
+
+      - name: Smoke-test compiled production server
+        run: |
+          NODE_ENV=production PORT=18080 node dist/server/server/index.js &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          node scripts/smoke-check.mjs --url http://127.0.0.1:18080
+
+  security:
+    name: Secret Hygiene, Dependency Audit & Dockerfile Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify no .env or secret files are committed
+        run: |
+          ENV_FILES=$(git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -Ev '(^|/)\.env\.example$' || true)
+          if [ -n "$ENV_FILES" ]; then
+            echo "ERROR: .env file is tracked in Git: $ENV_FILES"
+            exit 1
+          fi
+          LEAKS=$(git ls-files | grep -Ev '^(tests/|src/server/middleware/security\.ts$|\.github/workflows/)' | xargs -r grep -nE 'AIza[0-9A-Za-z_-]{20,}' || true)
+          if [ -n "$LEAKS" ]; then
+            echo "ERROR: Potential Google API key detected in tracked files:"
+            echo "$LEAKS"
+            exit 1
+          fi
+          echo "PASS: Zero secret files or API key patterns committed."
+
+      - name: Verify Dockerfile runs non-root and multi-stage
+        run: |
+          grep -Eq '^FROM node:22-bookworm-slim AS builder' Dockerfile
+          grep -Eq '^FROM node:22-bookworm-slim AS runtime' Dockerfile
+          grep -Eq '^USER node' Dockerfile
+          grep -Eq 'npm ci --omit=dev' Dockerfile
+          echo "PASS: Dockerfile enforces multi-stage build and non-root runtime user."
+
+      - name: Audit production runtime dependencies (fail on critical, report all)
+        run: |
+          npm audit --omit=dev --audit-level=critical
+          {
+            echo "### Production Dependency Audit (\`npm audit --omit=dev\`)"
+            echo '```text'
+            npm audit --omit=dev || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  container:
+    name: Production Docker Image Build & Runtime Smoke
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: thoughtlab:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Boot container and verify non-root runtime + endpoints
+        run: |
+          docker run -d --name thoughtlab-ci -p 18081:8080 thoughtlab:ci
+          trap 'docker logs thoughtlab-ci || true; docker rm -f thoughtlab-ci || true' EXIT
+          CONTAINER_UID=$(docker exec thoughtlab-ci id -u)
+          if [ "$CONTAINER_UID" = "0" ]; then
+            echo "ERROR: Container is running as root (uid=0)!"
+            exit 1
+          fi
+          echo "PASS: Container running as non-root uid=$CONTAINER_UID"
+          node scripts/smoke-check.mjs --url http://127.0.0.1:18081
