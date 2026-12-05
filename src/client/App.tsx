@@ -297,7 +297,9 @@ export function App() {
       });
 
       if (safeNext.familyId === 'inclined_plane' && resetPlayback) {
-        dispatch({ type: 'SET_PLAYING', isPlaying: evaluateExperimentAtTime(safeNext, 0).totalDurationSec > 0 });
+        const canSlide = evaluateExperimentAtTime(safeNext, 0).totalDurationSec > 0;
+        if (canSlide) setMobileTab('stage');
+        dispatch({ type: 'SET_PLAYING', isPlaying: canSlide });
       }
       const nextSimTime = resetPlayback ? 0 : current.simulationTimeSec;
 
@@ -695,6 +697,12 @@ export function App() {
               selectedObjectId={state.selectedObjectId}
               visualization={state.visualization}
               onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
+              onReleaseRamp={angle => {
+                const config = state.activeConfig;
+                if (config.familyId === 'inclined_plane') {
+                  handleScheduleCommit({ ...config, params: { ...config.params, inclineAngleDeg: angle } }, true);
+                }
+              }}
               onTogglePlay={handleTogglePlay}
               onRestart={() => dispatch({ type: 'RESTART_PLAYBACK', autoPlay: false })}
               onStepTime={(dt) =>

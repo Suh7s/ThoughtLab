@@ -32,6 +32,7 @@ export interface PhysicsStageProps {
   readonly selectedObjectId: string;
   readonly visualization: VisualizationPreferences;
   readonly onSelectObject: (objectId: string) => void;
+  readonly onReleaseRamp: (angle: number) => void;
   readonly onTogglePlay: () => void;
   readonly onRestart: () => void;
   readonly onStepTime: (deltaSec: number) => void;
@@ -128,6 +129,7 @@ export function PhysicsStage({
   visualization,
   onSelectObject,
   onTogglePlay,
+  onReleaseRamp,
   onRestart,
   onStepTime,
   onScrubTime,
@@ -346,6 +348,9 @@ export function PhysicsStage({
   const rampFoot = viewport.worldToScreen(0, measurements.groundHeightM);
   const rampPhase = measurements.totalDurationSec === 0 ? 'Held at rest'
     : clampedTime >= measurements.totalDurationSec ? 'Reached the bottom' : clampedTime === 0 ? 'Ready to slide' : 'Sliding';
+  // Round to a clearly higher 5° setting, including at exact threshold angles.
+  const criticalAngle = ramp ? Math.atan(ramp.params.staticFrictionCoeff) * 180 / Math.PI : 0;
+  const releaseAngle = 5 * (Math.floor((criticalAngle + 1e-9) / 5) + 1);
   const clipId = 'stage-world-clip';
 
   return (
@@ -412,6 +417,13 @@ export function PhysicsStage({
           </div>
         </div>
       </div>
+
+      {ramp && measurements.totalDurationSec === 0 && <div className="ramp-release">
+        <span>Static friction holds at {ramp.params.inclineAngleDeg}°. Sliding starts above {criticalAngle.toFixed(2)}°.</span>
+        <button type="button" className="btn-primary-transport" onClick={() => onReleaseRamp(releaseAngle)}>
+          Tilt to {releaseAngle}° and release
+        </button>
+      </div>}
 
       {/* Semantic Vector Legend (Color + Line/Head Style), Scale Disclosure & Toggles */}
       <div className="scene-tools">

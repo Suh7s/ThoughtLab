@@ -2194,3 +2194,15 @@ button:focus-visible, summary:focus-visible {outline: 2px solid #9ebcff; outline
   .family-switcher {display: flex; width: 100%; min-width: 0;}
   .family-tab {flex: 1; padding-inline: 3px; font-size: .72rem; white-space: normal;}
 }
+
+.ramp-release {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px 12px; margin: 0 20px 12px; padding: 10px 0;
+  border-block: 1px solid var(--border-subtle);
+  color: var(--text-secondary); font-size: .8rem;
+}
+.ramp-release button {min-height: 34px; white-space: nowrap;}
+.ramp-release button::before {content: none;}
+@media (max-width: 640px) {
+  .ramp-release {margin-inline: 12px;}
+}
