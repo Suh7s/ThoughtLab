@@ -2,14 +2,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Express } from 'express';
 import { loadServerConfig, type ServerConfig } from './config.js';
-import { safeErrorHandler, securityHeadersMiddleware } from './middleware/security.js';
+import {
+  safeErrorHandler,
+  securityHeadersMiddleware,
+  type TutorTelemetryEvent,
+} from './middleware/security.js';
 import { createApiRouter } from './routes/api.js';
 import { createHealthRouter } from './routes/health.js';
+import type { GenAIModelsClient } from './services/genaiClient.js';
 
 export interface CreateAppOptions {
   readonly config?: ServerConfig;
   /** Optional directory containing built Vite static assets (`dist/client`). */
   readonly staticDir?: string;
+  /** Optional injected `@google/genai` models client for deterministic integration tests. */
+  readonly genaiClient?: GenAIModelsClient;
+  /** Optional structured telemetry sink. */
+  readonly onTelemetryEvent?: (event: TutorTelemetryEvent) => void;
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
@@ -22,7 +31,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   app.use(securityHeadersMiddleware(config.isProduction));
   app.use(createHealthRouter());
-  app.use('/api', createApiRouter(config));
+  app.use(
+    '/api',
+    createApiRouter(config, {
+      genaiClient: options.genaiClient,
+      onTelemetryEvent: options.onTelemetryEvent,
+    }),
+  );
 
   if (options.staticDir && fs.existsSync(options.staticDir)) {
     const resolvedStaticDir = path.resolve(options.staticDir);

@@ -6,6 +6,31 @@ import {
   type SimulationMeasurements,
   type VisualizationPreferences,
 } from '../contracts.js';
+import {
+  type PreparedBallisticExperiment,
+  evaluatePreparedBallisticAtTime,
+  prepareBallisticExperiment,
+  resolveProjectileInitialVelocity,
+  samplePreparedBallisticTrajectory,
+} from './ballistics.js';
+import {
+  evaluateInclinedPlaneAtTime,
+  generateInclinedPlaneTrajectory,
+} from './inclinedPlane.js';
+import {
+  assertFinite,
+  cleanZero,
+  cosDeg,
+  degToRad,
+  radToDeg,
+  sinDeg,
+} from './math.js';
+import {
+  type ComparisonPresetId,
+  type ExperimentPatchInput,
+  applyExperimentPatch,
+  createComparisonConfig,
+} from './presets.js';
 
 export const DEFAULT_VISUALIZATION_PREFERENCES: VisualizationPreferences = {
   showVelocityVectors: true,
@@ -92,14 +117,14 @@ export const SUPPORTED_EXPERIMENT_CAPABILITIES: readonly ExperimentCapability[] 
     id: 'projectile_motion',
     title: 'Projectile Motion',
     tier: 'P0',
-    status: 'scaffolded',
+    status: 'implemented',
     summary:
-      '2D ballistic trajectory under uniform gravity with live velocity, acceleration, and gravitational force vectors.',
+      '2D ballistic trajectory under uniform gravity with live velocity, acceleration, gravitational weight, and optional quadratic air-drag vectors.',
     supportedPhenomena: [
       'Parabolic 2D kinematics and independence of horizontal and vertical motion',
       'Launch angle optimization, apex height, horizontal range, and flight time',
       'Mass independence of vacuum kinematics vs. mass dependence of weight and mechanical energy',
-      'Side-by-side multi-projectile comparison',
+      'Side-by-side multi-projectile comparison and optional quadratic aerodynamic drag',
     ],
     modelLimitations: [
       'Ideal vacuum neglects aerodynamic drag unless quadratic air drag is explicitly enabled',
@@ -122,7 +147,7 @@ export const SUPPORTED_EXPERIMENT_CAPABILITIES: readonly ExperimentCapability[] 
         label: 'Launch Angle',
         symbol: '\\theta',
         unit: 'deg',
-        min: -45,
+        min: -90,
         max: 90,
         step: 1,
         defaultValue: 45,
@@ -137,7 +162,7 @@ export const SUPPORTED_EXPERIMENT_CAPABILITIES: readonly ExperimentCapability[] 
         max: 100,
         step: 0.5,
         defaultValue: 0,
-        description: 'Initial vertical position y_0',
+        description: 'Initial vertical position y_0 at or above groundHeightM',
       },
       {
         key: 'massKg',
@@ -167,9 +192,9 @@ export const SUPPORTED_EXPERIMENT_CAPABILITIES: readonly ExperimentCapability[] 
     id: 'comparative_free_fall',
     title: 'Comparative Free Fall',
     tier: 'P0',
-    status: 'scaffolded',
+    status: 'implemented',
     summary:
-      'Simultaneous drop or vertical projection of two or more independent bodies under uniform gravity.',
+      'Simultaneous drop or vertical projection of two or more independent bodies under uniform gravity with optional quadratic air drag.',
     supportedPhenomena: [
       'Galilean equivalence of free-fall acceleration and impact time across different masses',
       'Optional quadratic air drag illustrating terminal velocity and mass-to-area effects',
@@ -220,68 +245,203 @@ export const SUPPORTED_EXPERIMENT_CAPABILITIES: readonly ExperimentCapability[] 
   },
 ] as const;
 
+const PREPARED_CACHE_LIMIT = 16;
+const preparedBallisticCache = new Map<string, PreparedBallisticExperiment>();
+
+function assertBoundedBallisticInput(
+  config: Extract<
+    ExperimentConfig,
+    { familyId: 'projectile_motion' | 'comparative_free_fall' }
+  >,
+): void {
+  const { gravityMpS2, groundHeightM, airDensityKgM3 } = config.params;
+  if (!Number.isFinite(gravityMpS2) || gravityMpS2 < 0.01 || gravityMpS2 > 1000) {
+    throw new RangeError(`gravityMpS2 out of supported bounds: ${String(gravityMpS2)}`);
+  }
+  if (!Number.isFinite(groundHeightM) || groundHeightM < -1000 || groundHeightM > 10_000) {
+    throw new RangeError(`groundHeightM out of supported bounds: ${String(groundHeightM)}`);
+  }
+  if (!Number.isFinite(airDensityKgM3) || airDensityKgM3 < 0 || airDensityKgM3 > 100) {
+    throw new RangeError(`airDensityKgM3 out of supported bounds: ${String(airDensityKgM3)}`);
+  }
+  if (
+    config.params.dragRegime !== 'vacuum' &&
+    config.params.dragRegime !== 'quadratic_air_drag'
+  ) {
+    throw new RangeError(`Unsupported dragRegime: ${String(config.params.dragRegime)}`);
+  }
+
+  const minObjects = config.familyId === 'comparative_free_fall' ? 2 : 1;
+  if (
+    !Array.isArray(config.params.objects) ||
+    config.params.objects.length < minObjects ||
+    config.params.objects.length > 4
+  ) {
+    throw new RangeError(
+      `Experiment "${config.familyId}" requires ${minObjects}..4 objects`,
+    );
+  }
+
+  for (const obj of config.params.objects) {
+    if (!Number.isFinite(obj.massKg) || obj.massKg <= 0 || obj.massKg > 100_000) {
+      throw new RangeError(`Object "${obj.id}" massKg out of bounds: ${String(obj.massKg)}`);
+    }
+    if (!Number.isFinite(obj.x0M) || Math.abs(obj.x0M) > 100_000) {
+      throw new RangeError(`Object "${obj.id}" x0M out of bounds: ${String(obj.x0M)}`);
+    }
+    if (!Number.isFinite(obj.y0M) || obj.y0M < groundHeightM || obj.y0M > 100_000) {
+      throw new RangeError(`Object "${obj.id}" y0M out of bounds: ${String(obj.y0M)}`);
+    }
+    if (
+      obj.radiusM !== undefined &&
+      (!Number.isFinite(obj.radiusM) || obj.radiusM <= 0 || obj.radiusM > 100)
+    ) {
+      throw new RangeError(`Object "${obj.id}" radiusM out of bounds: ${String(obj.radiusM)}`);
+    }
+    if (
+      obj.dragCoeff !== undefined &&
+      (!Number.isFinite(obj.dragCoeff) || obj.dragCoeff < 0 || obj.dragCoeff > 20)
+    ) {
+      throw new RangeError(`Object "${obj.id}" dragCoeff out of bounds: ${String(obj.dragCoeff)}`);
+    }
+    if (
+      obj.vx0MpS !== undefined &&
+      (!Number.isFinite(obj.vx0MpS) || Math.abs(obj.vx0MpS) > 10_000)
+    ) {
+      throw new RangeError(`Object "${obj.id}" vx0MpS out of bounds: ${String(obj.vx0MpS)}`);
+    }
+    if (
+      obj.vy0MpS !== undefined &&
+      (!Number.isFinite(obj.vy0MpS) || Math.abs(obj.vy0MpS) > 10_000)
+    ) {
+      throw new RangeError(`Object "${obj.id}" vy0MpS out of bounds: ${String(obj.vy0MpS)}`);
+    }
+    if ('launchSpeedMpS' in obj) {
+      if (
+        !Number.isFinite(obj.launchSpeedMpS) ||
+        obj.launchSpeedMpS < 0 ||
+        obj.launchSpeedMpS > 10_000
+      ) {
+        throw new RangeError(
+          `Object "${obj.id}" launchSpeedMpS out of bounds: ${String(obj.launchSpeedMpS)}`,
+        );
+      }
+      if (
+        !Number.isFinite(obj.launchAngleDeg) ||
+        obj.launchAngleDeg < -90 ||
+        obj.launchAngleDeg > 90
+      ) {
+        throw new RangeError(
+          `Object "${obj.id}" launchAngleDeg out of bounds: ${String(obj.launchAngleDeg)}`,
+        );
+      }
+    }
+  }
+}
+
+function getPreparedBallisticExperiment(
+  config: Extract<
+    ExperimentConfig,
+    { familyId: 'projectile_motion' | 'comparative_free_fall' }
+  >,
+): PreparedBallisticExperiment {
+  assertBoundedBallisticInput(config);
+  const cacheKey = JSON.stringify(config);
+  const existing = preparedBallisticCache.get(cacheKey);
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  const prepared = prepareBallisticExperiment(config);
+  if (preparedBallisticCache.size >= PREPARED_CACHE_LIMIT) {
+    const oldestKey = preparedBallisticCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      preparedBallisticCache.delete(oldestKey);
+    }
+  }
+  preparedBallisticCache.set(cacheKey, prepared);
+  return prepared;
+}
+
 /**
- * Canonical shared physics entrypoints.
- * `@physics` replaces these scaffold stubs with full deterministic analytical solvers
- * and exports them from `src/shared/physics/registry.ts` (re-exported via `src/shared/index.ts`).
- * Both `@intelligence` and `@experience` call `evaluateExperimentAtTime` and
- * `generateExperimentTrajectory` directly.
+ * Computes authoritative instantaneous kinematics, SI vectors, governing equations,
+ * assumptions, and whole-flight summaries at `sampleTimeSec`.
  */
 export function evaluateExperimentAtTime(
   config: ExperimentConfig,
   sampleTimeSec = 0,
 ): SimulationMeasurements {
-  const clampedTime = Math.max(0, Number.isFinite(sampleTimeSec) ? sampleTimeSec : 0);
-  const gravityMpS2 = config.params.gravityMpS2;
-  const groundHeightM = config.params.groundHeightM;
-  const dragRegime =
-    config.familyId === 'inclined_plane' ? 'vacuum' : config.params.dragRegime;
+  assertFinite(sampleTimeSec, 'sampleTimeSec');
+  if (!config || typeof config !== 'object' || !('familyId' in config)) {
+    throw new RangeError('ExperimentConfig must be a valid discriminated config object');
+  }
 
-  return {
-    familyId: config.familyId,
-    totalDurationSec: 0,
-    sampleTimeSec: clampedTime,
-    gravityMpS2,
-    groundHeightM,
-    dragRegime,
-    objects: [],
-    objectSummaries: [],
-    vectors: [],
-    keyMetrics: [],
-    equations: [],
-    assumptions: [
-      {
-        id: 'si_inertial_frame',
-        label: 'Inertial Cartesian Frame (SI)',
-        description: 'Right-handed 2D frame (+x right, +y up) with reference ground y = groundHeightM.',
-        isIdealization: true,
-      },
-    ],
-    worldBounds: {
-      minX: -5,
-      maxX: 45,
-      minY: groundHeightM,
-      maxY: groundHeightM + 25,
-      groundHeightM,
-    },
-  };
+  if (config.familyId === 'inclined_plane') {
+    return evaluateInclinedPlaneAtTime(config, sampleTimeSec);
+  }
+
+  if (
+    config.familyId === 'projectile_motion' ||
+    config.familyId === 'comparative_free_fall'
+  ) {
+    const prepared = getPreparedBallisticExperiment(config);
+    return evaluatePreparedBallisticAtTime(prepared, sampleTimeSec);
+  }
+
+  throw new RangeError(
+    `Unsupported experiment family: ${String((config as { familyId?: unknown }).familyId)}`,
+  );
 }
 
+/**
+ * Generates deterministic trajectory samples across `[0, totalDurationSec]`
+ * including exact apex and impact instants for smooth spatial trails and scientific plots.
+ */
 export function generateExperimentTrajectory(
   config: ExperimentConfig,
   sampleCount = 120,
 ): ExperimentTrajectoryData {
-  const initial = evaluateExperimentAtTime(config, 0);
-  const count = Math.max(2, Math.min(600, Math.floor(sampleCount)));
-  void count;
-  return {
-    config,
-    totalDurationSec: initial.totalDurationSec,
-    objectSummaries: initial.objectSummaries,
-    worldBounds: initial.worldBounds,
-    samples: [{ timeSec: 0, objects: initial.objects }],
-  };
+  assertFinite(sampleCount, 'sampleCount');
+  if (!config || typeof config !== 'object' || !('familyId' in config)) {
+    throw new RangeError('ExperimentConfig must be a valid discriminated config object');
+  }
+
+  if (config.familyId === 'inclined_plane') {
+    return generateInclinedPlaneTrajectory(config, sampleCount);
+  }
+
+  if (
+    config.familyId === 'projectile_motion' ||
+    config.familyId === 'comparative_free_fall'
+  ) {
+    const prepared = getPreparedBallisticExperiment(config);
+    const samples = samplePreparedBallisticTrajectory(prepared, sampleCount);
+    return {
+      config,
+      totalDurationSec: prepared.totalDurationSec,
+      objectSummaries: prepared.objectSummaries,
+      worldBounds: prepared.worldBounds,
+      samples,
+    };
+  }
+
+  throw new RangeError(
+    `Unsupported experiment family: ${String((config as { familyId?: unknown }).familyId)}`,
+  );
 }
 
-/** Backwards-compatible alias for scaffold routes until @intelligence wires full tutor pipeline. */
+/** Backwards-compatible alias kept for server/client integration. */
 export const computeBaselineMeasurementsStub = evaluateExperimentAtTime;
+
+export {
+  applyExperimentPatch,
+  cleanZero,
+  cosDeg,
+  createComparisonConfig,
+  degToRad,
+  radToDeg,
+  resolveProjectileInitialVelocity,
+  sinDeg,
+  type ComparisonPresetId,
+  type ExperimentPatchInput,
+};

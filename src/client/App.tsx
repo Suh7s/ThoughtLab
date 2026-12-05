@@ -1,15 +1,55 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   COORDINATE_CONVENTION,
-  DEFAULT_PROJECTILE_CONFIG,
   SUPPORTED_EXPERIMENT_CAPABILITIES,
+  evaluateExperimentAtTime,
+  generateExperimentTrajectory,
   type CapabilitiesResponse,
+  type ExperimentConfig,
+  type ExperimentFamilyId,
+  type TutorScientificContext,
+  type TutorTriggerKind,
 } from '../shared/index.js';
+import { ParameterControls } from './components/ParameterControls';
+import { PhysicsStage } from './components/PhysicsStage';
+import { TelemetryAndPlots } from './components/TelemetryAndPlots';
+import { TutorDock } from './components/TutorDock';
+import { useSpeechPlayer } from './hooks/useSpeechPlayer';
+import type { CapturedVoiceClip } from './hooks/useVoiceRecorder';
+import {
+  TutorClientError,
+  postTextTutorTurn,
+  postVoiceTutorTurn,
+} from './services/tutorApi';
+import {
+  computeChangedParameterSummary,
+  createInitialLabState,
+  createRequestId,
+  labReducer,
+  sanitizeExperimentConfig,
+  shouldAcceptTutorResponse,
+} from './state/labReducer';
+import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
+
+const PARAMETER_COMMIT_DEBOUNCE_MS = 650;
 
 export function App() {
+  const [state, dispatch] = useReducer(labReducer, undefined, () => createInitialLabState());
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
+  const speechPlayer = useSpeechPlayer();
 
+  // Keep live mutable refs for async callbacks, stale-revision checks, and RAF loop
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const speechRef = useRef(speechPlayer);
+  speechRef.current = speechPlayer;
+
+  const tutorAbortRef = useRef<AbortController | null>(null);
+  const commitDebounceRef = useRef<number | null>(null);
+
+  // Probe /healthz and /api/capabilities on mount
   useEffect(() => {
     const controller = new AbortController();
 
@@ -37,106 +77,629 @@ export function App() {
     }
 
     void probeBackend();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  // Cleanup any in-flight tutor requests & commit timers on unmount
+  useEffect(() => {
+    return () => {
+      tutorAbortRef.current?.abort();
+      if (commitDebounceRef.current !== null) {
+        window.clearTimeout(commitDebounceRef.current);
+      }
+    };
+  }, []);
+
+  // Authoritative local deterministic physics evaluation (60fps, zero network latency)
+  const measurements = useMemo(
+    () => evaluateExperimentAtTime(state.activeConfig, state.simulationTimeSec),
+    [state.activeConfig, state.simulationTimeSec],
+  );
+
+  const trajectory = useMemo(
+    () => generateExperimentTrajectory(state.activeConfig, 160),
+    [state.activeConfig],
+  );
+
+  const previousTrajectory = useMemo(() => {
+    if (
+      !state.previousCommittedConfig ||
+      state.previousCommittedConfig.familyId !== state.activeConfig.familyId
+    ) {
+      return undefined;
+    }
+    return generateExperimentTrajectory(state.previousCommittedConfig, 100);
+  }, [state.previousCommittedConfig, state.activeConfig.familyId]);
+
+  const totalDurationRef = useRef(measurements.totalDurationSec);
+  totalDurationRef.current = measurements.totalDurationSec;
+
+  // Smooth requestAnimationFrame playback loop
+  useEffect(() => {
+    if (!state.isPlaying) return;
+    let rafId = 0;
+    let lastTs: number | null = null;
+
+    const stepFrame = (now: number) => {
+      if (lastTs !== null) {
+        const rawDt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+        const cur = stateRef.current;
+        const maxDur = Math.max(0, totalDurationRef.current);
+        const nextTime = cur.simulationTimeSec + rawDt * cur.visualization.playbackRate;
+
+        if (maxDur > 0 && nextTime >= maxDur) {
+          dispatch({ type: 'SET_SIMULATION_TIME', timeSec: maxDur, stopPlaying: true });
+          return;
+        }
+        dispatch({ type: 'SET_SIMULATION_TIME', timeSec: nextTime });
+      }
+      lastTs = now;
+      rafId = window.requestAnimationFrame(stepFrame);
+    };
+
+    rafId = window.requestAnimationFrame(stepFrame);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [state.isPlaying]);
+
+  // Helper to abort any superseded in-flight tutor call
+  const cancelInFlightTutorRequest = useCallback(() => {
+    if (tutorAbortRef.current) {
+      tutorAbortRef.current.abort();
+      tutorAbortRef.current = null;
+    }
+    const prevReqId = stateRef.current.activeRequestId;
+    if (prevReqId) {
+      dispatch({ type: 'TUTOR_REQUEST_ABORTED', requestId: prevReqId });
+    }
+  }, []);
+
+  // Core text tutor request dispatcher with strict stale-revision guard
+  const executeTextTutorTurn = useCallback(
+    async (params: {
+      message: string;
+      trigger: TutorTriggerKind;
+      context: TutorScientificContext;
+      showUserBubble: boolean;
+    }) => {
+      cancelInFlightTutorRequest();
+
+      const requestId = createRequestId('turn');
+      const timestampIso = new Date().toISOString();
+      const controller = new AbortController();
+      tutorAbortRef.current = controller;
+
+      dispatch({
+        type: 'TUTOR_REQUEST_STARTED',
+        requestId,
+        userEntry: params.showUserBubble
+          ? {
+              text: params.message,
+              modality: 'text',
+              trigger: params.trigger,
+              timestampIso,
+            }
+          : undefined,
+      });
+
+      const wantSpeech = speechRef.current.autoSpeak && !speechRef.current.isMuted;
+
+      try {
+        const response = await postTextTutorTurn(
+          {
+            requestId,
+            trigger: params.trigger,
+            message: params.message,
+            context: params.context,
+            history: stateRef.current.history,
+            ...(wantSpeech ? { wantSpeech: true } : {}),
+          },
+          controller.signal,
+        );
+
+        if (controller.signal.aborted) return;
+
+        // Stale-Response Guard: drop if user committed a newer revision while request was in flight
+        if (
+          !shouldAcceptTutorResponse(
+            response,
+            stateRef.current.experimentRevision,
+            stateRef.current.activeRequestId,
+          )
+        ) {
+          return;
+        }
+
+        const arrivalIso = new Date().toISOString();
+        dispatch({
+          type: 'TUTOR_RESPONSE_RECEIVED',
+          response,
+          modality: 'text',
+          trigger: params.trigger,
+          timestampIso: arrivalIso,
+        });
+
+        if (speechRef.current.autoSpeak && !speechRef.current.isMuted) {
+          const entryId = `tutor-${response.requestId}`;
+          void speechRef.current.speakEntry(
+            entryId,
+            response.explanation,
+            response.speechAudio,
+            (audio) => dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio: audio }),
+          );
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        const errorState =
+          err instanceof TutorClientError
+            ? { code: err.code, message: err.message, requestId: err.requestId }
+            : {
+                code: 'NETWORK_ERROR',
+                message:
+                  'Could not reach /api/tutor/turn. Local deterministic physics simulation remains fully interactive.',
+              };
+        dispatch({
+          type: 'TUTOR_REQUEST_FAILED',
+          requestId,
+          error: errorState,
+        });
+      }
+    },
+    [cancelInFlightTutorRequest],
+  );
+
+  // Commit a parameter edit and request an automatic state-change explanation from Gemini
+  const commitConfigAndExplain = useCallback(
+    (candidateConfig: ExperimentConfig, resetPlayback = false) => {
+      const safeNext = sanitizeExperimentConfig(candidateConfig);
+      const current = stateRef.current;
+      const changes = computeChangedParameterSummary(current.committedConfig, safeNext);
+      if (changes.length === 0) {
+        return;
+      }
+
+      cancelInFlightTutorRequest();
+
+      const nextRevision = current.experimentRevision + 1;
+      const previousCommittedConfig = current.committedConfig;
+
+      dispatch({
+        type: 'COMMIT_CONFIG',
+        config: safeNext,
+        resetPlayback,
+      });
+
+      const nextSimTime = resetPlayback ? 0 : current.simulationTimeSec;
+
+      const context: TutorScientificContext = {
+        experimentRevision: nextRevision,
+        currentConfig: safeNext,
+        previousCommittedConfig,
+        changedParameterSummary: changes,
+        selectedObjectId: current.selectedObjectId,
+        simulationTimeSec: Math.max(0, Math.min(10_000_000, nextSimTime)),
+        visualization: current.visualization,
+      };
+
+      void executeTextTutorTurn({
+        message: `Explain the physical effect of changing ${changes.join(', ')}.`,
+        trigger: 'parameter_change',
+        context,
+        showUserBubble: true,
+      });
+    },
+    [cancelInFlightTutorRequest, executeTextTutorTurn],
+  );
+
+  // Immediate 60fps local preview (ZERO network calls)
+  const handlePreviewConfig = useCallback((nextConfig: ExperimentConfig) => {
+    dispatch({ type: 'PREVIEW_CONFIG', config: nextConfig });
+  }, []);
+
+  // Debounced commit (~650ms settle after pointer/key release)
+  const handleScheduleCommit = useCallback(
+    (nextConfig: ExperimentConfig, immediate = false) => {
+      if (commitDebounceRef.current !== null) {
+        window.clearTimeout(commitDebounceRef.current);
+        commitDebounceRef.current = null;
+      }
+      if (immediate) {
+        commitConfigAndExplain(nextConfig, true);
+        return;
+      }
+      commitDebounceRef.current = window.setTimeout(() => {
+        commitDebounceRef.current = null;
+        commitConfigAndExplain(nextConfig, false);
+      }, PARAMETER_COMMIT_DEBOUNCE_MS);
+    },
+    [commitConfigAndExplain],
+  );
+
+  // Switch P0 experiment family
+  const handleSwitchFamily = useCallback(
+    (familyId: ExperimentFamilyId) => {
+      if (commitDebounceRef.current !== null) {
+        window.clearTimeout(commitDebounceRef.current);
+        commitDebounceRef.current = null;
+      }
+      cancelInFlightTutorRequest();
+      dispatch({ type: 'SWITCH_FAMILY', familyId });
+    },
+    [cancelInFlightTutorRequest],
+  );
+
+  // Apply quick discovery preset
+  const handleApplyPreset = useCallback(
+    (preset: ExperimentPreset) => {
+      if (commitDebounceRef.current !== null) {
+        window.clearTimeout(commitDebounceRef.current);
+        commitDebounceRef.current = null;
+      }
+      dispatch({ type: 'PREVIEW_CONFIG', config: preset.config, resetPlayback: true });
+      commitConfigAndExplain(preset.config, true);
+      dispatch({ type: 'SET_PLAYING', isPlaying: true });
+    },
+    [commitConfigAndExplain],
+  );
+
+  // Send open-ended text physics question
+  const handleSendQuestion = useCallback(
+    (question: string, trigger: TutorTriggerKind = 'user_question') => {
+      if (commitDebounceRef.current !== null) {
+        window.clearTimeout(commitDebounceRef.current);
+        commitDebounceRef.current = null;
+      }
+
+      // Ensure any uncommitted preview edits are synchronized before sending question
+      let cur = stateRef.current;
+      const uncommittedDiff = computeChangedParameterSummary(cur.committedConfig, cur.activeConfig);
+      let activeRev = cur.experimentRevision;
+      let prevCommitted = cur.previousCommittedConfig;
+      let changedSummary = cur.changedParameterSummary;
+
+      if (uncommittedDiff.length > 0) {
+        activeRev = cur.experimentRevision + 1;
+        prevCommitted = cur.committedConfig;
+        changedSummary = uncommittedDiff;
+        dispatch({ type: 'COMMIT_CONFIG', config: cur.activeConfig });
+        cur = {
+          ...cur,
+          committedConfig: cur.activeConfig,
+          previousCommittedConfig: prevCommitted,
+          changedParameterSummary: changedSummary,
+          experimentRevision: activeRev,
+        };
+      }
+
+      const context: TutorScientificContext = {
+        experimentRevision: activeRev,
+        currentConfig: cur.activeConfig,
+        ...(prevCommitted ? { previousCommittedConfig: prevCommitted } : {}),
+        ...(changedSummary && changedSummary.length > 0
+          ? { changedParameterSummary: changedSummary }
+          : {}),
+        selectedObjectId: cur.selectedObjectId,
+        simulationTimeSec: Math.max(0, Math.min(10_000_000, cur.simulationTimeSec)),
+        visualization: cur.visualization,
+      };
+
+      void executeTextTutorTurn({
+        message: question,
+        trigger,
+        context,
+        showUserBubble: true,
+      });
+    },
+    [executeTextTutorTurn],
+  );
+
+  // Send recorded push-to-talk audio clip via single multimodal Gemini turn
+  const handleSendVoiceClip = useCallback(
+    async (clip: CapturedVoiceClip) => {
+      if (commitDebounceRef.current !== null) {
+        window.clearTimeout(commitDebounceRef.current);
+        commitDebounceRef.current = null;
+      }
+      cancelInFlightTutorRequest();
+
+      const cur = stateRef.current;
+      const requestId = createRequestId('voice');
+      const timestampIso = new Date().toISOString();
+      const trigger: 'user_question' | 'followup_question' =
+        cur.feed.length > 0 ? 'followup_question' : 'user_question';
+
+      const controller = new AbortController();
+      tutorAbortRef.current = controller;
+
+      dispatch({
+        type: 'TUTOR_REQUEST_STARTED',
+        requestId,
+        userEntry: {
+          text: 'Spoken physics question (transcribing...)',
+          modality: 'voice',
+          trigger,
+          timestampIso,
+        },
+      });
+
+      const context: TutorScientificContext = {
+        experimentRevision: cur.experimentRevision,
+        currentConfig: cur.activeConfig,
+        ...(cur.previousCommittedConfig
+          ? { previousCommittedConfig: cur.previousCommittedConfig }
+          : {}),
+        ...(cur.changedParameterSummary && cur.changedParameterSummary.length > 0
+          ? { changedParameterSummary: cur.changedParameterSummary }
+          : {}),
+        selectedObjectId: cur.selectedObjectId,
+        simulationTimeSec: Math.max(0, Math.min(10_000_000, cur.simulationTimeSec)),
+        visualization: cur.visualization,
+      };
+
+      const wantSpeech = speechRef.current.autoSpeak && !speechRef.current.isMuted;
+
+      try {
+        const response = await postVoiceTutorTurn(
+          {
+            requestId,
+            trigger,
+            audioBase64: clip.audioBase64,
+            mimeType: clip.mimeType,
+            durationMs: clip.durationMs,
+            context,
+            history: cur.history,
+            ...(wantSpeech ? { wantSpeech: true } : {}),
+          },
+          controller.signal,
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (
+          !shouldAcceptTutorResponse(
+            response,
+            stateRef.current.experimentRevision,
+            stateRef.current.activeRequestId,
+          )
+        ) {
+          return;
+        }
+
+        dispatch({
+          type: 'TUTOR_RESPONSE_RECEIVED',
+          response,
+          modality: 'voice',
+          trigger,
+          timestampIso: new Date().toISOString(),
+        });
+
+        if (speechRef.current.autoSpeak && !speechRef.current.isMuted) {
+          const entryId = `tutor-${response.requestId}`;
+          void speechRef.current.speakEntry(
+            entryId,
+            response.explanation,
+            response.speechAudio,
+            (audio) => dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio: audio }),
+          );
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        const errorState =
+          err instanceof TutorClientError
+            ? { code: err.code, message: err.message, requestId: err.requestId }
+            : {
+                code: 'NETWORK_ERROR',
+                message:
+                  'Could not reach /api/tutor/voice. Local deterministic physics simulation remains fully interactive.',
+              };
+        dispatch({
+          type: 'TUTOR_REQUEST_FAILED',
+          requestId,
+          error: errorState,
+        });
+      }
+    },
+    [cancelInFlightTutorRequest],
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.isPlaying) {
+      dispatch({ type: 'SET_PLAYING', isPlaying: false });
+      return;
+    }
+    const maxDur = Math.max(0, totalDurationRef.current);
+    if (maxDur > 0 && cur.simulationTimeSec >= maxDur - 1e-3) {
+      dispatch({ type: 'RESTART_PLAYBACK', autoPlay: true });
+    } else {
+      dispatch({ type: 'SET_PLAYING', isPlaying: true });
+    }
   }, []);
 
   const experiments = capabilities?.experiments ?? SUPPORTED_EXPERIMENT_CAPABILITIES;
+  const activeCapability = experiments.find((e) => e.id === state.activeConfig.familyId);
 
   return (
     <div className="workstation-shell">
+      {/* Top Workstation Header & Experiment Switcher */}
       <header className="workstation-header">
-        <div className="brand-group">
-          <h1 className="brand-title">ThoughtLab</h1>
-          <span className="brand-tagline">Don&apos;t memorize physics. Discover it.</span>
+        <div className="header-top-row">
+          <div className="brand-group">
+            <span className="brand-mark" aria-hidden="true" />
+            <h1 className="brand-title">ThoughtLab</h1>
+            <span className="brand-tagline">Don&apos;t memorize physics. Discover it.</span>
+          </div>
+
+          <div className="family-switcher" role="tablist" aria-label="Experiment Family">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={state.activeConfig.familyId === 'projectile_motion'}
+              className={`family-tab ${
+                state.activeConfig.familyId === 'projectile_motion' ? 'active' : ''
+              }`}
+              onClick={() => handleSwitchFamily('projectile_motion')}
+            >
+              Projectile Motion
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={state.activeConfig.familyId === 'comparative_free_fall'}
+              className={`family-tab ${
+                state.activeConfig.familyId === 'comparative_free_fall' ? 'active' : ''
+              }`}
+              onClick={() => handleSwitchFamily('comparative_free_fall')}
+            >
+              Comparative Free Fall
+            </button>
+          </div>
+
+          <div className="telemetry-badges tabular">
+            <span className="badge">
+              <span className={`dot ${healthOk ? 'dot-ok' : 'dot-warn'}`} />
+              {healthOk === null ? 'Probing Engine' : healthOk ? 'Engine Online' : 'Local SI Mode'}
+            </span>
+            <span className="badge">
+              <span
+                className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`}
+              />
+              {capabilities === null
+                ? 'Checking Tutor'
+                : capabilities.geminiConfigured
+                  ? `Gemini (${capabilities.configuredModel})`
+                  : 'Gemini Unconfigured'}
+            </span>
+            <span className="badge hide-sm">
+              +x right, +y up · {COORDINATE_CONVENTION.unitSystem}
+            </span>
+          </div>
         </div>
 
-        <div className="telemetry-badges tabular">
-          <span className="badge">
-            <span className={`dot ${healthOk ? 'dot-ok' : 'dot-warn'}`} />
-            {healthOk === null ? 'Probing /healthz' : healthOk ? 'Engine Ready' : 'Offline'}
-          </span>
-          <span className="badge">
-            <span className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`} />
-            {capabilities?.geminiConfigured
-              ? `Gemini (${capabilities.configuredModel})`
-              : 'Gemini Key Unset'}
-          </span>
-          <span className="badge">Frame: +x right, +y up ({COORDINATE_CONVENTION.unitSystem})</span>
+        {/* One-Click Discovery Presets Bar */}
+        <div className="presets-bar" aria-label="Quick Discovery Scenarios">
+          <span className="presets-label">Experiments:</span>
+          <div className="preset-pills">
+            {EXPERIMENT_PRESETS.map((preset) => {
+              const isCurrentTitle = state.activeConfig.title === preset.config.title;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`preset-pill ${isCurrentTitle ? 'active' : ''}`}
+                  title={preset.description}
+                  onClick={() => handleApplyPreset(preset)}
+                >
+                  <span className="preset-badge">{preset.badge}</span>
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
+      {/* Main Scientific Workspace Grid */}
       <main className="workstation-main">
-        <section className="stage-region" aria-label="Interactive Physics Stage">
-          <div className="stage-viewport-frame">
-            <div className="vector-legend tabular">
-              <span className="legend-item">
-                <span className="swatch" style={{ background: 'var(--vec-velocity)' }} />
-                Velocity v (m/s)
-              </span>
-              <span className="legend-item">
-                <span className="swatch" style={{ background: 'var(--vec-acceleration)' }} />
-                Acceleration a (m/s^2)
-              </span>
-              <span className="legend-item">
-                <span className="swatch" style={{ background: 'var(--vec-force)' }} />
-                Net Force F (N)
-              </span>
-              <span className="legend-item">
-                <span className="swatch" style={{ background: 'var(--vec-gravity)' }} />
-                Gravity F_g (N)
-              </span>
-            </div>
+        {/* Left/Center Primary Column: Stage + Telemetry/Graphs/Equations + Tutor Dock */}
+        <div className="primary-lab-column">
+          <PhysicsStage
+            title={state.activeConfig.title}
+            measurements={measurements}
+            trajectory={trajectory}
+            previousTrajectory={previousTrajectory}
+            simulationTimeSec={state.simulationTimeSec}
+            isPlaying={state.isPlaying}
+            selectedObjectId={state.selectedObjectId}
+            visualization={state.visualization}
+            onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
+            onTogglePlay={handleTogglePlay}
+            onRestart={() => dispatch({ type: 'RESTART_PLAYBACK', autoPlay: false })}
+            onStepTime={(dt) =>
+              dispatch({
+                type: 'STEP_TIME',
+                deltaSec: dt,
+                maxDurationSec: measurements.totalDurationSec,
+              })
+            }
+            onScrubTime={(t) =>
+              dispatch({ type: 'SET_SIMULATION_TIME', timeSec: t, stopPlaying: true })
+            }
+            onPatchVisualization={(patch) =>
+              dispatch({ type: 'PATCH_VISUALIZATION', patch })
+            }
+          />
 
-            <div>
-              <p style={{ margin: '0 0 0.35rem 0', fontSize: '0.95rem', fontWeight: 500 }}>
-                {DEFAULT_PROJECTILE_CONFIG.title}
-              </p>
-              <p
-                className="tabular"
-                style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}
-              >
-                Scaffold active — v0 = {DEFAULT_PROJECTILE_CONFIG.params.objects[0]?.launchSpeedMpS}{' '}
-                m/s, theta = {DEFAULT_PROJECTILE_CONFIG.params.objects[0]?.launchAngleDeg} deg, m ={' '}
-                {DEFAULT_PROJECTILE_CONFIG.params.objects[0]?.massKg} kg, g ={' '}
-                {DEFAULT_PROJECTILE_CONFIG.params.gravityMpS2} m/s^2
-              </p>
-            </div>
-          </div>
-        </section>
+          <TelemetryAndPlots
+            measurements={measurements}
+            trajectory={trajectory}
+            simulationTimeSec={state.simulationTimeSec}
+            selectedObjectId={state.selectedObjectId}
+            activeGraph={state.visualization.activeGraph}
+            activeCapability={activeCapability}
+            onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
+            onSelectGraph={(graph) =>
+              dispatch({ type: 'PATCH_VISUALIZATION', patch: { activeGraph: graph } })
+            }
+            onScrubTime={(t) =>
+              dispatch({ type: 'SET_SIMULATION_TIME', timeSec: t, stopPlaying: true })
+            }
+          />
 
-        <aside className="inspector-region" aria-label="Experiment Capabilities & Parameters">
-          <div className="panel-section">
-            <h2 className="panel-heading">Supported Experiment Families</h2>
-            <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.82rem', lineHeight: 1.6 }}>
+          <TutorDock
+            feed={state.feed}
+            tutorLoading={state.tutorLoading}
+            tutorError={state.tutorError}
+            geminiConfigured={capabilities ? capabilities.geminiConfigured : null}
+            speechPlayer={speechPlayer}
+            onSendQuestion={handleSendQuestion}
+            onSendVoiceClip={(clip) => void handleSendVoiceClip(clip)}
+            onSwitchFamily={handleSwitchFamily}
+            onClearError={() => dispatch({ type: 'CLEAR_TUTOR_ERROR' })}
+            onCacheSpeech={(entryId, speechAudio) =>
+              dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio })
+            }
+          />
+        </div>
+
+        {/* Right Precision Inspector Column: Parameter Controls & Lab Scope */}
+        <aside className="inspector-column" aria-label="Precision Parameter Controls">
+          <ParameterControls
+            config={state.activeConfig}
+            selectedObjectId={state.selectedObjectId}
+            experimentRevision={state.experimentRevision}
+            onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
+            onPreviewConfig={handlePreviewConfig}
+            onScheduleCommit={handleScheduleCommit}
+          />
+
+          <section className="panel-card" aria-label="Laboratory Model Scope">
+            <h3 className="panel-heading">Simulation Scope &amp; Trust Model</h3>
+            <ul className="capability-list">
               {experiments.map((exp) => (
-                <li key={exp.id}>
-                  <strong>{exp.title}</strong>{' '}
-                  <span className="tabular" style={{ color: 'var(--text-muted)' }}>
-                    [{exp.tier} · {exp.status}]
-                  </span>
+                <li key={exp.id} className="capability-item">
+                  <div className="cap-row">
+                    <strong>{exp.title}</strong>
+                    <span
+                      className={`cap-status tabular ${
+                        exp.status === 'implemented' ? 'status-live' : 'status-planned'
+                      }`}
+                    >
+                      {exp.tier} · {exp.status}
+                    </span>
+                  </div>
+                  <p className="cap-summary">{exp.summary}</p>
                 </li>
               ))}
             </ul>
-          </div>
-
-          <div className="panel-section">
-            <h2 className="panel-heading">Scientific Integrity Guarantees</h2>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Deterministic SI physics engine drives trajectories, vectors, equations, and
-              authoritative server recomputation. Conceptual questions outside implemented models
-              are answered transparently without fabricated simulations.
-            </p>
-          </div>
+          </section>
         </aside>
       </main>
-
-      <footer className="composer-dock">
-        <span>
-          Question Composer &amp; Push-to-Talk Multimodal Tutor Dock — Ready for Phase 1 swarm
-          integration
-        </span>
-        <span className="tabular">y_ground = 0 m</span>
-      </footer>
     </div>
   );
 }

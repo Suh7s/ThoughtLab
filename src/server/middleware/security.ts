@@ -1,6 +1,40 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import type { ApiErrorEnvelope } from '../../shared/index.js';
 
+export interface TutorTelemetryEvent {
+  readonly event:
+    | 'tutor_turn_completed'
+    | 'tutor_turn_failed'
+    | 'tutor_speech_completed';
+  readonly requestId: string;
+  readonly route: '/api/tutor/turn' | '/api/tutor/voice' | '/api/tutor/speech';
+  readonly durationMs: number;
+  readonly status: number;
+  readonly actionType?: string;
+  readonly simulationCoverage?: 'simulated' | 'conceptual_only';
+  readonly model?: string;
+  readonly promptTokens?: number;
+  readonly candidateTokens?: number;
+  readonly totalTokens?: number;
+  readonly fallbackToBrowserSpeech?: boolean;
+  readonly errorCode?: string;
+}
+
+/**
+ * Redacts potential API keys, bearer tokens, and stack frames from diagnostic strings.
+ */
+export function redactSensitiveText(input: string, knownSecret?: string): string {
+  let sanitized = input;
+  if (knownSecret && knownSecret.length >= 4) {
+    sanitized = sanitized.split(knownSecret).join('[REDACTED_KEY]');
+  }
+  sanitized = sanitized
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\n\s*at\s+.+/g, '');
+  return sanitized;
+}
+
 /** Applies baseline HTTP security headers suitable for single-origin Cloud Run deployment. */
 export function securityHeadersMiddleware(isProduction: boolean): RequestHandler {
   return (_req, res, next) => {
@@ -56,7 +90,14 @@ export function createRateLimiter(options: {
     const existing = buckets.get(clientKey) ?? [];
     const active = existing.filter((ts) => ts > cutoff);
 
+    res.setHeader('X-RateLimit-Limit', String(options.maxRequests));
+    res.setHeader(
+      'X-RateLimit-Remaining',
+      String(Math.max(0, options.maxRequests - active.length - 1)),
+    );
+
     if (active.length >= options.maxRequests) {
+      res.setHeader('X-RateLimit-Remaining', '0');
       const body: ApiErrorEnvelope = {
         error: {
           code: 'RATE_LIMITED',
@@ -103,7 +144,7 @@ export const safeErrorHandler: ErrorRequestHandler = (err, _req, res, _next) => 
 
   const errObj = err as { type?: string; status?: number; statusCode?: number };
 
-  if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+  if (errObj?.type === 'entity.too.large' || errObj?.status === 413 || errObj?.statusCode === 413) {
     const payloadError: ApiErrorEnvelope = {
       error: {
         code: 'PAYLOAD_TOO_LARGE',
@@ -114,7 +155,7 @@ export const safeErrorHandler: ErrorRequestHandler = (err, _req, res, _next) => 
     return;
   }
 
-  if (errObj?.type === 'entity.parse.failed' || errObj?.status === 400) {
+  if (errObj?.type === 'entity.parse.failed' || errObj?.status === 400 || errObj?.statusCode === 400) {
     const parseError: ApiErrorEnvelope = {
       error: {
         code: 'VALIDATION_ERROR',
