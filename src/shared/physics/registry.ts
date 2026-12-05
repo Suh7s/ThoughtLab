@@ -43,6 +43,22 @@ export const DEFAULT_VISUALIZATION_PREFERENCES: VisualizationPreferences = {
   activeGraph: 'height_vs_time',
 };
 
+export const DEFAULT_RAMP_CONFIG: Extract<ExperimentConfig, { familyId: 'inclined_plane' }> = {
+  familyId: 'inclined_plane',
+  title: 'Friction on a ramp',
+  params: {
+    inclineAngleDeg: 20, staticFrictionCoeff: 0.5, kineticFrictionCoeff: 0.25,
+    initialSpeedAlongRampMpS: 0, rampLengthM: 10, massKg: 2,
+    gravityMpS2: PHYSICAL_CONSTANTS.EARTH_GRAVITY_M_S2, groundHeightM: 0,
+  },
+};
+
+export const RAMP_CONTROLS = [
+  { key: 'inclineAngleDeg', label: 'Ramp angle', symbol: 'θ', unit: '°', min: 0, max: 85, step: 0.1, defaultValue: 20, description: 'Inclination above horizontal' },
+  { key: 'staticFrictionCoeff', label: 'Static friction', symbol: 'μₛ', unit: '', min: 0, max: 2, step: 0.01, defaultValue: 0.5, description: 'Limits friction before motion begins' },
+  { key: 'kineticFrictionCoeff', label: 'Kinetic friction', symbol: 'μₖ', unit: '', min: 0, max: 2, step: 0.01, defaultValue: 0.25, description: 'Friction coefficient during sliding' },
+] as const;
+
 export const DEFAULT_PROJECTILE_CONFIG: Extract<
   ExperimentConfig,
   { familyId: 'projectile_motion' }
@@ -231,17 +247,17 @@ export const SUPPORTED_EXPERIMENT_CAPABILITIES: readonly ExperimentCapability[] 
     id: 'inclined_plane',
     title: 'Inclined Plane & Friction',
     tier: 'P1',
-    status: 'planned',
+    status: 'implemented',
     summary:
       'Block dynamics on an angled ramp with static/kinetic friction and orthogonal force decomposition.',
     supportedPhenomena: [
-      'Angle of repose and static vs. kinetic friction transition',
+      'Release from rest at the top of the ramp. Static friction holds until tan(angle) exceeds the static coefficient.',
       'Normal force N = mg cos(alpha) and parallel gravity component mg sin(alpha)',
     ],
     modelLimitations: [
-      'Planned for P1 after complete P0 vertical slice passes verification',
+      'Release from rest only. The run ends at the foot of the ramp.',
     ],
-    parameters: [],
+    parameters: RAMP_CONTROLS,
   },
 ] as const;
 

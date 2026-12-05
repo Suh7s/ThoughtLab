@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_RAMP_CONFIG,
   DEFAULT_FREE_FALL_CONFIG,
   DEFAULT_PROJECTILE_CONFIG,
   DEFAULT_VISUALIZATION_PREFERENCES,
@@ -37,7 +38,7 @@ function assertDeeplyFinite(value: unknown, path = 'root'): void {
 }
 
 describe('P0 Deterministic Projectile & Comparative Free-Fall Physics', () => {
-  it('marks P0 capabilities as implemented while keeping P1 inclined_plane planned', () => {
+  it('advertises all three runnable experiment families', () => {
     const proj = SUPPORTED_EXPERIMENT_CAPABILITIES.find(
       (c) => c.id === 'projectile_motion',
     );
@@ -50,8 +51,28 @@ describe('P0 Deterministic Projectile & Comparative Free-Fall Physics', () => {
 
     expect(proj?.status).toBe('implemented');
     expect(fall?.status).toBe('implemented');
-    expect(incline?.status).toBe('planned');
+    expect(incline?.status).toBe('implemented');
     expect(computeBaselineMeasurementsStub).toBe(evaluateExperimentAtTime);
+  });
+
+  it('holds at the static threshold and slides with kinetic friction above it', () => {
+    const run = (angle: number, kinetic: number, t = 1) => evaluateExperimentAtTime({
+      ...DEFAULT_RAMP_CONFIG,
+      params: { ...DEFAULT_RAMP_CONFIG.params, inclineAngleDeg: angle, kineticFrictionCoeff: kinetic },
+    }, t);
+    const critical = Math.atan(0.5) * 180 / Math.PI;
+    for (const angle of [20, critical]) {
+      const held = run(angle, 0.2);
+      expect(held.totalDurationSec).toBe(0);
+      expect(held.objects[0]!.speedMpS).toBe(0);
+      expect(held.vectors.find(v => v.category === 'friction_force')!.magnitude).toBeGreaterThan(0);
+    }
+    const sliding = run(30, 0.2);
+    const a = 9.81 * (0.5 - 0.2 * Math.cos(Math.PI / 6));
+    expect(sliding.objects[0]!.speedMpS).toBeCloseTo(a, 8);
+    expect(sliding.totalDurationSec).toBeCloseTo(Math.sqrt(20 / a), 8);
+    expect(run(30, 0.4).totalDurationSec).toBeGreaterThan(sliding.totalDurationSec);
+    expect(run(30, 0.2, sliding.totalDurationSec).objects[0]!.positionM.y).toBeCloseTo(0);
   });
 
   it('computes exact analytical benchmark for 20 m/s launch at 45 deg under g = 9.81 m/s^2', () => {

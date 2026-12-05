@@ -6,6 +6,7 @@ import type {
   SimulationMeasurements,
   VisualizationPreferences,
 } from '../../shared/index.js';
+import { RampReadout } from './RampReadout';
 import { FlightComparison } from './FlightComparison';
 import { createWorldViewport } from '../visualization/viewport';
 import {
@@ -133,7 +134,8 @@ export function PhysicsStage({
   onPatchVisualization,
 }: PhysicsStageProps) {
   const [zoomFactor, setZoomFactor] = useState(1);
-  const [showFbdInset, setShowFbdInset] = useState(false);
+  const [fbdEnabled, setShowFbdInset] = useState(false);
+  const showFbdInset = fbdEnabled && measurements.familyId !== 'inclined_plane';
   const hasVectors = visualization.showVelocityVectors || visualization.showForceVectors || visualization.showAccelerationVectors;
   const savedVectors = useRef({ showVelocityVectors: true, showForceVectors: true, showAccelerationVectors: true });
   function toggleVectors() {
@@ -338,6 +340,12 @@ export function PhysicsStage({
     );
   }, [renderedArrows, viewport, measurements.objects, showFbdInset, fbdBox]);
 
+  const ramp = trajectory.config.familyId === 'inclined_plane' ? trajectory.config : undefined;
+  const start = focusedSummary?.initialPositionM;
+  const rampTop = start && viewport.worldToScreen(start.x, start.y);
+  const rampFoot = viewport.worldToScreen(0, measurements.groundHeightM);
+  const rampPhase = measurements.totalDurationSec === 0 ? 'Held at rest'
+    : clampedTime >= measurements.totalDurationSec ? 'Reached the bottom' : clampedTime === 0 ? 'Ready to slide' : 'Sliding';
   const clipId = 'stage-world-clip';
 
   return (
@@ -349,7 +357,7 @@ export function PhysicsStage({
           <div className="stage-meta-pills tabular">
             <span className="meta-pill">g = {measurements.gravityMpS2.toFixed(2)} m/s²</span>
             <span className="meta-pill">
-              {measurements.dragRegime === 'vacuum' ? 'Vacuum (F_d = 0)' : 'Quadratic Air Drag'}
+              {ramp ? `${ramp.params.inclineAngleDeg}° · released from rest` : measurements.dragRegime === 'vacuum' ? 'Vacuum (F_d = 0)' : 'Quadratic Air Drag'}
             </span>
           </div>
         </div>
@@ -357,10 +365,10 @@ export function PhysicsStage({
         <div className="stage-right-cluster tabular">
           {focusedPhase && focusedObject && (
             <span className={focusedPhase.className} title="Active physical motion phase">
-              {clampedTime === 0 && totalDuration > 0 ? 'Ready to play' : focusedPhase.label}
+              {ramp ? rampPhase : clampedTime === 0 && totalDuration > 0 ? 'Ready to play' : focusedPhase.label}
             </span>
           )}
-          {focusedObject?.motionPhase === 'landed_stopped' && focusedSummary && (
+          {!ramp && focusedObject?.motionPhase === 'landed_stopped' && focusedSummary && (
             <span
               className="impact-readout-pill"
               title="Pre-impact speed immediately prior to ground contact"
@@ -488,14 +496,14 @@ export function PhysicsStage({
             Trails
           </button>
 
-          <button
+          {!ramp && <button
             type="button"
             className={`toggle-chip ${showFbdInset ? 'active' : ''}`}
             onClick={() => setShowFbdInset(!showFbdInset)}
             title="Toggle isolated point-mass Free-Body Diagram schematic inset"
           >
             FBD Inset
-          </button>
+          </button>}
 
           <button
             type="button"
@@ -645,6 +653,11 @@ export function PhysicsStage({
               Ground · {measurements.groundHeightM.toFixed(1)} m
             </text>
 
+            {ramp && rampTop && <g aria-label={`Ramp at ${ramp.params.inclineAngleDeg} degrees`}>
+              <polygon points={`${rampFoot.u},${rampFoot.v} ${rampTop.u},${rampTop.v} ${rampTop.u},${rampFoot.v}`} fill="#25394a" fillOpacity=".68" />
+              <line x1={rampFoot.u} y1={rampFoot.v} x2={rampTop.u} y2={rampTop.v} stroke="#8ba8bd" strokeWidth="2" />
+            </g>}
+
             {/* Reference / Previous Committed Trajectory (#64748B Muted Gray Dashed) */}
             {ghostPaths.map((gp) => (
               <polyline
@@ -694,7 +707,7 @@ export function PhysicsStage({
             })}
 
             {/* Apex & Ground Impact / Range Markers per Object */}
-            {measurements.objectSummaries.map((summary, idx) => {
+            {!ramp && measurements.objectSummaries.map((summary, idx) => {
               const objState = measurements.objects.find((o) => o.objectId === summary.objectId);
               const palette = OBJECT_COLOR_PALETTE[objState?.colorToken ?? 'primary'];
               const impactScreen = viewport.worldToScreen(
@@ -794,7 +807,7 @@ export function PhysicsStage({
                   style={{ cursor: 'pointer' }}
                   onClick={() => onSelectObject(obj.objectId)}
                 >
-                  {isSelected && (
+                  {!ramp && isSelected && (
                     <circle
                       r={pixelRadius + 4.5}
                       fill="none"
@@ -804,13 +817,14 @@ export function PhysicsStage({
                       strokeDasharray={obj.motionPhase === 'landed_stopped' ? '2 2' : undefined}
                     />
                   )}
-                  <circle
+                  {ramp ? <rect x="-13" y="-20" width="26" height="20" rx="3"
+                    transform={`rotate(${-ramp.params.inclineAngleDeg})`} fill="#92b9ee" stroke="#d7e8ff" strokeWidth="1.4" /> : <circle
                     r={pixelRadius}
                     fill={`url(#sphere-${obj.colorToken})`}
                     fillOpacity={obj.motionPhase === 'landed_stopped' ? 0.72 : 0.94}
                     stroke={palette.stroke}
                     strokeWidth="1.8"
-                  />
+                  />}
 
                   <text
                     x={screenPos.u > viewport.svgWidth * 0.72 || (measurements.familyId === 'comparative_free_fall' && idx % 2 === 0) ? -pixelRadius - 7 : pixelRadius + 7}
@@ -1156,15 +1170,17 @@ export function PhysicsStage({
         </svg>
       </div>
 
-      {focusedSummary && originalTrajectory && <FlightComparison current={focusedSummary} original={originalSummary} changes={comparisonChanges}
+      {ramp && <RampReadout config={ramp} now={measurements} original={originalTrajectory?.config}
+        before={originalMeasurements} setOriginal={onSetOriginal} />}
+      {!ramp && focusedSummary && originalTrajectory && <FlightComparison current={focusedSummary} original={originalSummary} changes={comparisonChanges}
         isFreeFall={measurements.familyId === 'comparative_free_fall'} onSetOriginal={onSetOriginal} />}
-      {focusedSummary && (!originalTrajectory || !originalSummary) && <dl className="stage-measures" aria-label={`Flight summary for ${focusedSummary.label}`}>
+      {!ramp && focusedSummary && (!originalTrajectory || !originalSummary) && <dl className="stage-measures" aria-label={`Flight summary for ${focusedSummary.label}`}>
         <div><dt>Flight time</dt><dd>{focusedSummary.impactTimeSec.toFixed(2)} <small>s</small></dd></div>
         <div><dt title="Maximum height above ground">Peak height</dt><dd>{focusedSummary.maxElevationAboveGroundM.toFixed(2)} <small>m</small></dd></div>
         <div><dt>Range</dt><dd>{focusedSummary.horizontalRangeM.toFixed(2)} <small>m</small></dd></div>
       </dl>}
 
-      {!originalTrajectory && <p className="comparison-hint">Change a parameter to compare the original motion with your new run.</p>}
+      {!ramp && !originalTrajectory && <p className="comparison-hint">Change a parameter to compare the original motion with your new run.</p>}
 
       {/* Prominent Simulation Time Readout, Transport & Scrubber Bar */}
       <div className="transport-bar">
@@ -1172,6 +1188,7 @@ export function PhysicsStage({
           <button
             type="button"
             className="btn-primary-transport"
+            disabled={totalDuration <= 0}
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause simulation' : 'Play simulation'}
           >
@@ -1192,6 +1209,7 @@ export function PhysicsStage({
           <button
             type="button"
             className="btn-transport tabular"
+            disabled={totalDuration <= 0}
             onClick={() => onStepTime(-0.05)}
             title="Step backward 0.05 s"
           >
@@ -1200,6 +1218,7 @@ export function PhysicsStage({
           <button
             type="button"
             className="btn-transport tabular"
+            disabled={totalDuration <= 0}
             onClick={() => onStepTime(0.05)}
             title="Step forward 0.05 s"
           >

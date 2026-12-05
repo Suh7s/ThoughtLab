@@ -5,6 +5,7 @@ import type {
   FreeFallBodyConfig,
   ProjectileBodyConfig,
 } from '../../shared/index.js';
+import { RAMP_CONTROLS } from '../../shared/index.js';
 import { COLOR_TOKENS } from '../state/labReducer';
 import { GRAVITY_PRESETS } from '../state/presets';
 import { OBJECT_COLOR_PALETTE } from '../visualization/vectorScaling';
@@ -194,18 +195,24 @@ export function ParameterControls({
   onScheduleCommit,
 }: ParameterControlsProps) {
   if (config.familyId === 'inclined_plane') {
-    return (
-      <div className="panel-card">
-        <div className="panel-card-header">
-          <h3 className="panel-heading">Parameters</h3>
-          <span className="rev-pill tabular">rev #{experimentRevision}</span>
-        </div>
-        <p className="muted-note">
-          Inclined Plane simulation is scheduled for P1. Switch to Projectile Motion or Comparative
-          Free Fall above to run interactive experiments.
-        </p>
-      </div>
-    );
+    function withValue(key: typeof RAMP_CONTROLS[number]['key'], value: number) {
+      const params = { ...ramp.params, [key]: value };
+      params.kineticFrictionCoeff = Math.min(params.staticFrictionCoeff, params.kineticFrictionCoeff);
+      return { ...ramp, params };
+    }
+    const ramp = config;
+    return <section className="panel-card">
+      <div className="panel-card-header"><h3 className="panel-heading">Ramp settings</h3></div>
+      {RAMP_CONTROLS.map(field => {
+        const max = field.key === 'kineticFrictionCoeff' ? ramp.params.staticFrictionCoeff : field.max;
+        return <NumericSliderField key={field.key} id={field.key} label={field.label} symbol={field.symbol}
+          value={ramp.params[field.key]} unit={field.unit} step={field.step}
+          sliderMin={field.min} inputMin={field.min} sliderMax={max} inputMax={max}
+          onPreview={v => onPreviewConfig(withValue(field.key, v))}
+          onCommit={v => onScheduleCommit(withValue(field.key, v), true)} />;
+      })}
+      <p className="muted-note">The block starts from rest. Static friction sets the tipping point for sliding. Kinetic friction controls acceleration once moving.</p>
+    </section>;
   }
 
   const isProjectile = config.familyId === 'projectile_motion';

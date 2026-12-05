@@ -1,5 +1,7 @@
 import {
   DEFAULT_FREE_FALL_CONFIG,
+  DEFAULT_RAMP_CONFIG,
+  RAMP_CONTROLS,
   DEFAULT_PROJECTILE_CONFIG,
   DEFAULT_VISUALIZATION_PREFERENCES,
   ExperimentConfigSchema,
@@ -350,6 +352,15 @@ export function computeChangedParameterSummary(
     );
   }
 
+  if (prev.familyId === 'inclined_plane' && next.familyId === 'inclined_plane') {
+    const fields = [...RAMP_CONTROLS, { key: 'rampLengthM', label: 'Ramp length', unit: 'm' },
+      { key: 'massKg', label: 'Block mass', unit: 'kg' }] as const;
+    for (const { key, label, unit } of fields) {
+      if (differs(prev.params[key], next.params[key])) {
+        push(`${label}: ${prev.params[key]} -> ${next.params[key]} ${unit}`.trim());
+      }
+    }
+  }
   if (prev.familyId === 'projectile_motion' && next.familyId === 'projectile_motion') {
     if (prev.params.dragRegime !== next.params.dragRegime) {
       push(`dragRegime: ${prev.params.dragRegime} -> ${next.params.dragRegime}`);
@@ -470,7 +481,7 @@ function getFirstObjectId(config: ExperimentConfig): string {
   if (config.familyId === 'comparative_free_fall') {
     return config.params.objects[0]?.id ?? 'body-a';
   }
-  return 'block-a';
+  return 'ramp-block';
 }
 
 function ensureValidSelectedObjectId(config: ExperimentConfig, candidateId: string): string {
@@ -482,7 +493,7 @@ function ensureValidSelectedObjectId(config: ExperimentConfig, candidateId: stri
     const exists = config.params.objects.some((o) => o.id === candidateId);
     return exists ? candidateId : getFirstObjectId(config);
   }
-  return candidateId;
+  return getFirstObjectId(config);
 }
 
 function appendBoundedHistory(
@@ -592,7 +603,7 @@ export function labReducer(state: LabState, action: LabAction): LabState {
       const nextConfig =
         action.familyId === 'comparative_free_fall'
           ? DEFAULT_FREE_FALL_CONFIG
-          : DEFAULT_PROJECTILE_CONFIG;
+          : action.familyId === 'inclined_plane' ? DEFAULT_RAMP_CONFIG : DEFAULT_PROJECTILE_CONFIG;
       const changes = computeChangedParameterSummary(state.committedConfig, nextConfig);
       if (changes.length === 0) {
         return state;

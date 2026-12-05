@@ -146,6 +146,7 @@ export function normalizeSuggestedPrompts(
     return cleaned;
   }
 
+  if (familyId === 'inclined_plane') return ['Increase the ramp angle to 35 degrees.', 'What sets the angle where sliding begins?'];
   if (familyId === 'comparative_free_fall') {
     return [
       'Enable quadratic air drag and compare when each sphere lands.',
@@ -453,6 +454,9 @@ function resolveCandidateExperimentConfig(
     },
   };
 
+  if (candidateInclined.params.initialSpeedAlongRampMpS !== 0) {
+    return { status: 'invalid', reason: 'The friction ramp supports release from rest only.' };
+  }
   const checkedInclined = ExperimentConfigSchema.safeParse(candidateInclined);
   if (!checkedInclined.success) {
     return {
@@ -918,6 +922,14 @@ export function buildDeterministicGroundedFallback(
   config: ExperimentConfig,
   measurements: SimulationMeasurements,
 ): { readonly explanation: string; readonly keyInsight: string } {
+  if (config.familyId === 'inclined_plane') {
+    return {
+      explanation: measurements.totalDurationSec > 0
+        ? `The block slides down the ramp in ${measurements.totalDurationSec.toFixed(2)} s.`
+        : 'Static friction holds the block at rest.',
+      keyInsight: 'Sliding begins when the downhill component of gravity exceeds the maximum static friction.',
+    };
+  }
   const summaries = measurements.objectSummaries;
   if (summaries.length > 0) {
     const lines = summaries.map(

@@ -94,7 +94,13 @@ export function TutorDock({
   const curSummary = measurements.objectSummaries[0];
   const prevSummary = previousMeasurements?.objectSummaries[0];
 
-  const predictionChallenge =
+  const isRamp = activeConfig.familyId === 'inclined_plane';
+  const predictionChallenge = isRamp ? {
+    question: 'Which coefficient determines when a block released from rest starts sliding?',
+    options: ['Static friction', 'Kinetic friction'], correct: 'Static friction',
+    reason: 'The block starts moving once downhill gravity exceeds the maximum static friction.',
+    followupPrompt: 'How do I find the critical ramp angle from static friction?',
+  } :
     activeConfig.familyId === 'comparative_free_fall'
       ? measurements.dragRegime === 'vacuum'
         ? {
@@ -132,7 +138,7 @@ export function TutorDock({
             'Why do gravitational force F_g and kinetic energy double with mass while the vacuum trajectory stays identical?',
         };
 
-  const governingPrincipleText =
+  const governingPrincipleText = isRamp ? 'The block holds while tan(θ) ≤ μₛ. During sliding, a = g(sin θ − μₖ cos θ).' :
     activeConfig.familyId === 'comparative_free_fall'
       ? measurements.dragRegime === 'vacuum'
         ? 'Galilean Equivalence: a_y = −g independent of mass m; weight |F_g| = mg scales linearly with mass.'
@@ -149,7 +155,7 @@ export function TutorDock({
     onSendQuestion(trimmed, feed.length > 0 ? 'followup_question' : 'user_question');
   };
 
-  const quickExplorations =
+  const quickExplorations = isRamp ? ['Increase the ramp angle to 35 degrees.', 'What sets the angle where sliding begins?'] :
     activeConfig.familyId === 'comparative_free_fall'
       ? [
           'What happens at terminal velocity?',
@@ -191,7 +197,7 @@ export function TutorDock({
         <p className="grounded-principle">{governingPrincipleText}</p>
 
         {/* Measured Consequence Diff when Previous Revision Exists */}
-        {changedParameterSummary &&
+        {!isRamp && changedParameterSummary &&
           changedParameterSummary.length > 0 &&
           curSummary &&
           prevSummary && (
@@ -386,8 +392,7 @@ export function TutorDock({
                     {entry.action.reason} Active canvas experiment was preserved without
                     fabricating unsupported physics.
                   </div>
-                  {entry.action.closestSupportedFamilyId &&
-                    entry.action.closestSupportedFamilyId !== 'inclined_plane' && (
+                  {entry.action.closestSupportedFamilyId && (
                       <button
                         type="button"
                         className="closest-lab-btn"

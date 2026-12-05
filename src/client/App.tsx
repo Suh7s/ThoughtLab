@@ -154,7 +154,7 @@ export function App() {
         const maxDur = Math.max(0, totalDurationRef.current);
         const nextTime = cur.simulationTimeSec + rawDt * cur.visualization.playbackRate;
 
-        if (maxDur > 0 && nextTime >= maxDur) {
+        if (nextTime >= maxDur) {
           dispatch({ type: 'SET_SIMULATION_TIME', timeSec: maxDur, stopPlaying: true });
           return;
         }
@@ -296,6 +296,9 @@ export function App() {
         resetPlayback,
       });
 
+      if (safeNext.familyId === 'inclined_plane' && resetPlayback) {
+        dispatch({ type: 'SET_PLAYING', isPlaying: evaluateExperimentAtTime(safeNext, 0).totalDurationSec > 0 });
+      }
       const nextSimTime = resetPlayback ? 0 : current.simulationTimeSec;
 
       const context: TutorScientificContext = {
@@ -583,6 +586,9 @@ export function App() {
             >
               Comparative Free Fall
             </button>
+            <button type="button" role="tab" aria-selected={state.activeConfig.familyId === 'inclined_plane'}
+              className={`family-tab ${state.activeConfig.familyId === 'inclined_plane' ? 'active' : ''}`}
+              onClick={() => handleSwitchFamily('inclined_plane')}>Friction ramp</button>
           </div>
 
           <div className="header-tools">

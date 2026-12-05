@@ -71,7 +71,7 @@ export function evaluateInclinedPlaneAtTime(
   const kineticFrictionMag = p.kineticFrictionCoeff * normalMag;
 
   const v0Down = p.initialSpeedAlongRampMpS;
-  const heldByStatic = Math.abs(v0Down) <= 1e-12 && gravityAlongDown <= maxStaticFriction;
+  const heldByStatic = Math.abs(v0Down) <= 1e-12 && gravityAlongDown <= maxStaticFriction + 8 * Number.EPSILON * weightMag;
 
   let accelDown = 0;
   let totalDurationSec = 0;
@@ -183,6 +183,7 @@ export function evaluateInclinedPlaneAtTime(
     ),
   };
 
+  const frictionAlongUp = heldByStatic ? gravityAlongDown : Math.sign(vDown || accelDown) * kineticFrictionMag;
   const vectors: PhysicalVector[] = [
     buildPhysicalVector({
       id: 'ramp-block:velocity',
@@ -223,6 +224,12 @@ export function evaluateInclinedPlaneAtTime(
       unit: 'N',
       origin: positionM,
       components: vec2(normalUnit.x * normalMag, normalUnit.y * normalMag),
+    }),
+    buildPhysicalVector({
+      id: 'ramp-block:friction_force', objectId: 'ramp-block', category: 'friction_force',
+      symbol: heldByStatic ? 'f_s' : 'f_k', label: heldByStatic ? 'Static friction' : 'Kinetic friction',
+      unit: 'N', origin: positionM,
+      components: vec2(-downRamp.x * frictionAlongUp, -downRamp.y * frictionAlongUp),
     }),
     buildPhysicalVector({
       id: 'ramp-block:net_force',

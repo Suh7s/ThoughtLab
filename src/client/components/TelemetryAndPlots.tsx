@@ -352,7 +352,7 @@ export function TelemetryAndPlots({
           </div>
         </div>
 
-        {focusedSummary && (
+        {focusedSummary && measurements.familyId !== 'inclined_plane' && (
           <div className="summary-metrics-grid tabular">
             <div className="summary-metric-item">
               <span className="sm-label">Range Δx</span>

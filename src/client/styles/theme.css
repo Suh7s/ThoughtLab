@@ -2189,3 +2189,8 @@ button:focus-visible, summary:focus-visible {outline: 2px solid #9ebcff; outline
   .flight-comparison table {font-size: .75rem;}
   .comparison-hint {padding: 0 12px 12px;}
 }
+
+@media (max-width: 640px) {
+  .family-switcher {display: flex; width: 100%; min-width: 0;}
+  .family-tab {flex: 1; padding-inline: 3px; font-size: .72rem; white-space: normal;}
+}
