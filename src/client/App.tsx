@@ -60,7 +60,7 @@ export function App() {
     async function probeBackend() {
       try {
         const [healthRes, capRes] = await Promise.all([
-          fetch('/healthz', { signal: controller.signal }),
+          fetch('/api/health', { signal: controller.signal }),
           fetch('/api/capabilities', { signal: controller.signal }),
         ]);
         if (healthRes.ok) {
