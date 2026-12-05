@@ -15,7 +15,7 @@ describe('Shared Scientific Contracts & Validation', () => {
     expect(COORDINATE_CONVENTION.unitSystem).toBe('SI');
     expect(COORDINATE_CONVENTION.xAxisDirection).toBe('right_positive_m');
     expect(COORDINATE_CONVENTION.yAxisDirection).toBe('up_positive_m');
-    expect(COORDINATE_CONVENTION.groundPlaneY).toBe(0);
+    expect(COORDINATE_CONVENTION.defaultGroundPlaneY).toBe(0);
   });
 
   it('accepts valid P0 projectile and comparative free-fall configurations', () => {
@@ -24,9 +24,13 @@ describe('Shared Scientific Contracts & Validation', () => {
   });
 
   it('rejects non-finite and out-of-bounds physical parameters', () => {
+    const firstObj = DEFAULT_PROJECTILE_CONFIG.params.objects[0]!;
     const nanConfig = {
       ...DEFAULT_PROJECTILE_CONFIG,
-      params: { ...DEFAULT_PROJECTILE_CONFIG.params, launchSpeedMpS: Number.NaN },
+      params: {
+        ...DEFAULT_PROJECTILE_CONFIG.params,
+        objects: [{ ...firstObj, launchSpeedMpS: Number.NaN }],
+      },
     };
     const infConfig = {
       ...DEFAULT_PROJECTILE_CONFIG,
@@ -34,7 +38,10 @@ describe('Shared Scientific Contracts & Validation', () => {
     };
     const negativeMassConfig = {
       ...DEFAULT_PROJECTILE_CONFIG,
-      params: { ...DEFAULT_PROJECTILE_CONFIG.params, massKg: -5 },
+      params: {
+        ...DEFAULT_PROJECTILE_CONFIG.params,
+        objects: [{ ...firstObj, massKg: -5 }],
+      },
     };
 
     expect(ExperimentConfigSchema.safeParse(nanConfig).success).toBe(false);
@@ -46,6 +53,7 @@ describe('Shared Scientific Contracts & Validation', () => {
     const invalidFriction = InclinedPlaneParamsSchema.safeParse({
       inclineAngleDeg: 30,
       rampLengthM: 10,
+      groundHeightM: 0,
       massKg: 2,
       staticFrictionCoeff: 0.3,
       kineticFrictionCoeff: 0.5,

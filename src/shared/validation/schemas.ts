@@ -7,44 +7,86 @@ import type {
 } from '../contracts.js';
 
 /** Strict finite number helper rejecting NaN, Infinity, and -Infinity. */
-const finiteNumber = (min: number, max: number) =>
+export const finiteNumber = (min: number, max: number) =>
   z
     .number({ invalid_type_error: 'Must be a finite number' })
     .finite({ message: 'Must be finite' })
     .min(min)
     .max(max);
 
-export const ProjectileMotionParamsSchema = z
+export const ObjectColorTokenSchema = z.enum([
+  'primary',
+  'secondary',
+  'tertiary',
+  'quaternary',
+]);
+
+export const ProjectileBodyConfigSchema = z
   .object({
+    id: z.string().trim().min(1).max(40),
+    label: z.string().trim().min(1).max(60),
+    colorToken: ObjectColorTokenSchema,
+    massKg: finiteNumber(0.001, 5000),
+    x0M: finiteNumber(-500, 500),
+    y0M: finiteNumber(-50, 1000),
     launchSpeedMpS: finiteNumber(0, 250),
     launchAngleDeg: finiteNumber(-90, 90),
-    initialHeightM: finiteNumber(0, 1000),
-    massKg: finiteNumber(0.01, 5000),
+    velocityMode: z.enum(['polar', 'components']).optional(),
+    vx0MpS: finiteNumber(-250, 250).optional(),
+    vy0MpS: finiteNumber(-250, 250).optional(),
+    radiusM: finiteNumber(0.005, 5).optional(),
+    dragCoeff: finiteNumber(0.05, 2.5).optional(),
+  })
+  .strict();
+
+export const ProjectileMotionParamsSchema = z
+  .object({
     gravityMpS2: finiteNumber(0.1, 100),
+    groundHeightM: finiteNumber(-50, 500),
+    dragRegime: z.enum(['vacuum', 'quadratic_air_drag']),
+    airDensityKgM3: finiteNumber(0, 20),
+    objects: z.array(ProjectileBodyConfigSchema).min(1).max(4),
+  })
+  .strict()
+  .refine((p) => p.objects.every((obj) => obj.y0M >= p.groundHeightM), {
+    message: 'Initial object height y0M must be at or above groundHeightM',
+    path: ['objects'],
+  });
+
+export const FreeFallBodyConfigSchema = z
+  .object({
+    id: z.string().trim().min(1).max(40),
+    label: z.string().trim().min(1).max(60),
+    colorToken: ObjectColorTokenSchema,
+    massKg: finiteNumber(0.001, 5000),
+    x0M: finiteNumber(-500, 500),
+    y0M: finiteNumber(-50, 1000),
+    vx0MpS: finiteNumber(-250, 250).optional(),
+    vy0MpS: finiteNumber(-250, 250),
+    radiusM: finiteNumber(0.005, 5),
+    dragCoeff: finiteNumber(0.05, 2.5),
   })
   .strict();
 
 export const ComparativeFreeFallParamsSchema = z
   .object({
-    initialHeightM: finiteNumber(0.5, 1000),
     gravityMpS2: finiteNumber(0.1, 100),
+    groundHeightM: finiteNumber(-50, 500),
     dragRegime: z.enum(['vacuum', 'quadratic_air_drag']),
     airDensityKgM3: finiteNumber(0, 20),
-    objectAMassKg: finiteNumber(0.001, 5000),
-    objectARadiusM: finiteNumber(0.005, 5),
-    objectADragCoeff: finiteNumber(0.05, 2.5),
-    objectAInitialVyMpS: finiteNumber(-100, 100),
-    objectBMassKg: finiteNumber(0.001, 5000),
-    objectBRadiusM: finiteNumber(0.005, 5),
-    objectBDragCoeff: finiteNumber(0.05, 2.5),
-    objectBInitialVyMpS: finiteNumber(-100, 100),
+    objects: z.array(FreeFallBodyConfigSchema).min(2).max(4),
   })
-  .strict();
+  .strict()
+  .refine((p) => p.objects.every((obj) => obj.y0M >= p.groundHeightM), {
+    message: 'Initial object height y0M must be at or above groundHeightM',
+    path: ['objects'],
+  });
 
 export const InclinedPlaneParamsSchema = z
   .object({
     inclineAngleDeg: finiteNumber(0, 85),
     rampLengthM: finiteNumber(0.5, 200),
+    groundHeightM: finiteNumber(-50, 500),
     massKg: finiteNumber(0.01, 5000),
     staticFrictionCoeff: finiteNumber(0, 2),
     kineticFrictionCoeff: finiteNumber(0, 2),
@@ -91,8 +133,14 @@ export const VisualizationPreferencesSchema = z
     showForceVectors: z.boolean(),
     showVectorComponents: z.boolean(),
     showTrajectoryTrail: z.boolean(),
-    showComparisonGhost: z.boolean(),
+    showGrid: z.boolean(),
     playbackRate: finiteNumber(0.1, 4),
+    activeGraph: z.enum([
+      'height_vs_time',
+      'vertical_velocity_vs_time',
+      'speed_vs_time',
+      'energy_vs_time',
+    ]),
   })
   .strict();
 
@@ -111,11 +159,12 @@ export const TutorScientificContextSchema = z
     experimentRevision: z.number().int().min(0).max(1_000_000),
     currentConfig: ExperimentConfigSchema,
     previousCommittedConfig: ExperimentConfigSchema.optional(),
+    changedParameterSummary: z.array(z.string().max(120)).max(16).optional(),
     selectedObjectId: z.string().max(64).optional(),
     simulationTimeSec: finiteNumber(0, 3600),
     visualization: VisualizationPreferencesSchema,
   })
-  .passthrough();
+  .strict();
 
 export const RequestIdSchema = z
   .string()
@@ -127,7 +176,7 @@ export const RequestIdSchema = z
 export const TextTutorRequestSchema: z.ZodType<TextTutorRequest> = z
   .object({
     requestId: RequestIdSchema,
-    trigger: z.enum(['user_question', 'parameter_change', 'prediction_check']),
+    trigger: z.enum(['user_question', 'parameter_change', 'followup_question']),
     message: z.string().trim().min(1).max(1500),
     context: TutorScientificContextSchema,
     history: z.array(ConversationTurnSchema).max(12),
@@ -142,11 +191,10 @@ export const SupportedAudioMimeSchema = z.enum([
   'audio/wav',
 ]);
 
-/** Max ~3.5MB base64 string (~2.6MB raw audio clip) for push-to-talk safety. */
 export const AudioTutorRequestSchema: z.ZodType<AudioTutorRequest> = z
   .object({
     requestId: RequestIdSchema,
-    trigger: z.literal('user_question'),
+    trigger: z.enum(['user_question', 'followup_question']),
     audioBase64: z
       .string()
       .min(16)

@@ -94,8 +94,7 @@ export function createApiRouter(config: ServerConfig): Router {
           'Drop a heavy sphere and a light sphere in vacuum versus air drag.',
         ],
         action: {
-          type: 'explain_only',
-          isUnsupportedSimulationTopic: false,
+          type: 'EXPLAIN',
         },
         authoritativeConfig: request.context.currentConfig,
         authoritativeMeasurements,

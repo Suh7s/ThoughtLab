@@ -95,9 +95,9 @@ export function App() {
                 className="tabular"
                 style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}
               >
-                Scaffold active — v0 = {DEFAULT_PROJECTILE_CONFIG.params.launchSpeedMpS} m/s, theta
-                = {DEFAULT_PROJECTILE_CONFIG.params.launchAngleDeg} deg, m ={' '}
-                {DEFAULT_PROJECTILE_CONFIG.params.massKg} kg, g ={' '}
+                Scaffold active — v0 = {DEFAULT_PROJECTILE_CONFIG.params.objects[0]?.launchSpeedMpS}{' '}
+                m/s, theta = {DEFAULT_PROJECTILE_CONFIG.params.objects[0]?.launchAngleDeg} deg, m ={' '}
+                {DEFAULT_PROJECTILE_CONFIG.params.objects[0]?.massKg} kg, g ={' '}
                 {DEFAULT_PROJECTILE_CONFIG.params.gravityMpS2} m/s^2
               </p>
             </div>
