@@ -87,6 +87,7 @@ export function QuestionComposerBar({
 
   return (
     <section className="top-composer-shell" aria-label="Natural Language Physics Question Composer">
+      <div className="composer-caption">Explore a question</div>
       <div className="composer-main-row">
         {recorder.status === 'recording' || recorder.status === 'requesting_permission' ? (
           <div className="voice-listening-strip tabular" role="region" aria-label="Voice Capture Active">
@@ -125,7 +126,7 @@ export function QuestionComposerBar({
               id="top-physics-question-input"
               type="text"
               className="top-composer-input"
-              placeholder="Ask any physics question or configure an experiment — e.g. 'Compare 30° and 60° launches at 25 m/s' or 'Why does mass cancel in vacuum free fall?'"
+              placeholder="What if we launched a ball on the Moon?"
               maxLength={1400}
               value={questionDraft}
               onChange={(e) => setQuestionDraft(e.target.value)}
@@ -154,13 +155,14 @@ export function QuestionComposerBar({
               className="btn-ask"
               disabled={!questionDraft.trim() || tutorLoading}
             >
-              {tutorLoading ? 'Thinking…' : 'Ask Gemini'}
+              {tutorLoading ? 'Thinking…' : 'Ask'} <span aria-hidden="true">↑</span>
             </button>
           </form>
         )}
 
         {/* Explicit Multimodal Voice State & Speech Playback Controls */}
-        <div className="composer-audio-cluster tabular">
+        <details className="audio-options"><summary aria-label={`Audio settings, voice ${voiceState}`}>{voiceState === 'idle' ? 'Audio' : voiceState} <span aria-hidden="true">⌄</span></summary>
+          <div className="composer-audio-cluster tabular">
           <span
             className={`voice-state-pill state-${voiceState}`}
             title="Current voice & speech pipeline state"
@@ -218,23 +220,26 @@ export function QuestionComposerBar({
             {speechPlayer.isMuted ? 'Unmute' : 'Mute'}
           </button>
         </div>
+        </details>
       </div>
 
       {/* Starter Curiosity Pills + Recognized Transcript / Error Feedback */}
       <div className="composer-Prompts-row">
         <span className="curiosity-prefix">Try asking:</span>
         <div className="curiosity-scroll">
-          {STARTER_CURIOSITY_PROMPTS.slice(0, 4).map((prompt) => (
+          {STARTER_CURIOSITY_PROMPTS.slice(0, 5).map((prompt, index) => (
             <button
               key={prompt}
               type="button"
+              title={prompt}
+              aria-label={prompt}
               className="curiosity-pill"
               disabled={tutorLoading}
               onClick={() =>
                 onSendQuestion(prompt, feed.length > 0 ? 'followup_question' : 'user_question')
               }
             >
-              {prompt}
+              {['30° vs 60° launches', 'Acceleration at the apex', 'Drop two spheres', 'Halve gravity', 'Launch on the Moon'][index]}
             </button>
           ))}
         </div>

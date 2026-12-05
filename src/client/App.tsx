@@ -41,6 +41,7 @@ export function App() {
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [lastModality, setLastModality] = useState<'text' | 'voice'>('text');
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>('stage');
   const speechPlayer = useSpeechPlayer();
 
@@ -116,18 +117,29 @@ export function App() {
     [state.activeConfig],
   );
 
-  const previousTrajectory = useMemo(() => {
-    if (
-      !state.previousCommittedConfig ||
-      state.previousCommittedConfig.familyId !== state.activeConfig.familyId
-    ) {
+  const original = useMemo(() => {
+    if (state.originalConfig.familyId !== state.activeConfig.familyId ||
+        JSON.stringify(state.originalConfig.params) === JSON.stringify(state.activeConfig.params)) {
       return undefined;
     }
-    return generateExperimentTrajectory(state.previousCommittedConfig, 100);
-  }, [state.previousCommittedConfig, state.activeConfig.familyId]);
+    return state.originalConfig;
+  }, [state.originalConfig, state.activeConfig]);
+  const comparisonChanges = useMemo(
+    () => original ? computeChangedParameterSummary(original, state.activeConfig).filter(change => !change.startsWith('scenario:')) : [],
+    [original, state.activeConfig],
+  );
+  const originalTrajectory = useMemo(
+    () => original && generateExperimentTrajectory(original, 160),
+    [original],
+  );
+  const originalMeasurements = useMemo(
+    () => original && evaluateExperimentAtTime(original, state.simulationTimeSec),
+    [original, state.simulationTimeSec],
+  );
 
-  const totalDurationRef = useRef(measurements.totalDurationSec);
-  totalDurationRef.current = measurements.totalDurationSec;
+  const playbackDuration = Math.max(trajectory.totalDurationSec, originalTrajectory?.totalDurationSec ?? 0);
+  const totalDurationRef = useRef(playbackDuration);
+  totalDurationRef.current = playbackDuration;
 
   // Smooth requestAnimationFrame playback loop
   useEffect(() => {
@@ -539,9 +551,13 @@ export function App() {
       <header className="workstation-header">
         <div className="header-top-row">
           <div className="brand-group">
-            <span className="brand-mark" aria-hidden="true" />
+            <svg className="brand-orbit" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <ellipse cx="16" cy="16" rx="15" ry="6.5" transform="rotate(-41 16 16)" stroke="currentColor" strokeWidth="1.7" />
+              <circle cx="16" cy="16" r="7" fill="currentColor" />
+              <path d="M5 24c4 1 12-4 18-10" stroke="var(--bg-main)" strokeWidth="1.8" />
+            </svg>
             <h1 className="brand-title">ThoughtLab</h1>
-            <span className="brand-tagline">Don&apos;t memorize physics. Discover it.</span>
+            <span className="brand-tagline">Physics lab</span>
           </div>
 
           <div className="family-switcher" role="tablist" aria-label="Experiment Family">
@@ -569,29 +585,20 @@ export function App() {
             </button>
           </div>
 
-          <div className="telemetry-badges tabular">
-            <span className="badge">
-              <span className={`dot ${healthOk ? 'dot-ok' : 'dot-warn'}`} />
-              {healthOk === null ? 'Probing' : healthOk ? 'Engine Ready' : 'Local SI'}
+          <div className="header-tools">
+            <span className="lab-status" title={`Engine: ${healthOk ? 'online' : 'local'} · Gemini: ${capabilities?.configuredModel ?? 'checking'} · +x right, +y up · ${COORDINATE_CONVENTION.unitSystem}`}>
+              <i className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`} />
+              {capabilities?.geminiConfigured ? 'Tutor online' : healthOk === null ? 'Connecting' : 'Local lab'}
             </span>
-            <span className="badge">
-              <span
-                className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`}
-              />
-              {capabilities === null
-                ? 'Checking AI'
-                : capabilities.geminiConfigured
-                  ? `Gemini (${capabilities.configuredModel})`
-                  : 'Gemini Unconfigured'}
-            </span>
-            <span className="badge hide-sm">
-              +x right, +y up · {COORDINATE_CONVENTION.unitSystem}
-            </span>
+            <button className="library-trigger" aria-expanded={libraryOpen} aria-controls="experiment-library" onClick={() => setLibraryOpen(!libraryOpen)}>
+              <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="4" height="14" rx="1"/><path d="M9 3v14m3-14 4 14"/></svg>
+              Experiments <span aria-hidden="true">{libraryOpen ? '−' : '+'}</span>
+            </button>
           </div>
         </div>
 
         {/* Discovery Scenario Presets Strip */}
-        <div className="presets-bar" aria-label="Quick Discovery Scenarios">
+        <div className="presets-bar" id="experiment-library" hidden={!libraryOpen} aria-label="Quick Discovery Scenarios">
           <span className="presets-label">Presets:</span>
           <div className="preset-pills">
             {EXPERIMENT_PRESETS.map((preset) => {
@@ -602,7 +609,7 @@ export function App() {
                   type="button"
                   className={`preset-pill ${isCurrentTitle ? 'active' : ''}`}
                   title={preset.description}
-                  onClick={() => handleApplyPreset(preset)}
+                  onClick={() => { handleApplyPreset(preset); setLibraryOpen(false); setMobileTab('stage'); }}
                 >
                   <span className="preset-badge">{preset.badge}</span>
                   <span>{preset.label}</span>
@@ -635,7 +642,7 @@ export function App() {
             { id: 'stage', label: 'Stage' },
             { id: 'parameters', label: 'Parameters' },
             { id: 'tutor', label: `Tutor${state.feed.length > 0 ? ` (${state.feed.length})` : ''}` },
-            { id: 'analysis', label: 'Analysis & Plots' },
+            { id: 'analysis', label: 'Analysis' },
           ] as const
         ).map((tab) => (
           <button
@@ -661,7 +668,6 @@ export function App() {
               selectedObjectId={state.selectedObjectId}
               experimentRevision={state.experimentRevision}
               changedParameterSummary={state.changedParameterSummary}
-              hasPreviousComparison={Boolean(previousMeasurements)}
               onSelectObject={(id) => dispatch({ type: 'SELECT_OBJECT', objectId: id })}
               onPreviewConfig={handlePreviewConfig}
               onScheduleCommit={handleScheduleCommit}
@@ -674,7 +680,10 @@ export function App() {
               title={state.activeConfig.title}
               measurements={measurements}
               trajectory={trajectory}
-              previousTrajectory={previousTrajectory}
+              originalTrajectory={originalTrajectory}
+              originalMeasurements={originalMeasurements}
+              comparisonChanges={comparisonChanges}
+              onSetOriginal={() => dispatch({ type: 'SET_ORIGINAL' })}
               simulationTimeSec={state.simulationTimeSec}
               isPlaying={state.isPlaying}
               selectedObjectId={state.selectedObjectId}
@@ -686,7 +695,7 @@ export function App() {
                 dispatch({
                   type: 'STEP_TIME',
                   deltaSec: dt,
-                  maxDurationSec: measurements.totalDurationSec,
+                  maxDurationSec: playbackDuration,
                 })
               }
               onScrubTime={(t) =>
@@ -725,9 +734,9 @@ export function App() {
         <div className={`region-analysis ${mobileTab === 'analysis' ? 'mob-active' : 'mob-hidden'}`}>
           <TelemetryAndPlots
             measurements={measurements}
-            previousMeasurements={previousMeasurements}
+            previousMeasurements={originalMeasurements}
             trajectory={trajectory}
-            previousTrajectory={previousTrajectory}
+            previousTrajectory={originalTrajectory}
             simulationTimeSec={state.simulationTimeSec}
             selectedObjectId={state.selectedObjectId}
             activeGraph={state.visualization.activeGraph}

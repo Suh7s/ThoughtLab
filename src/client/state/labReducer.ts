@@ -56,6 +56,8 @@ export interface TutorErrorState {
 export interface LabState {
   /** Live configuration driving 60fps local deterministic physics. */
   readonly activeConfig: ExperimentConfig;
+  /** Fixed reference for the live comparison within this experiment family. */
+  readonly originalConfig: ExperimentConfig;
   /** Latest committed configuration synchronized with experimentRevision. */
   readonly committedConfig: ExperimentConfig;
   /** Prior committed configuration used for before/after comparison & tutor diffing. */
@@ -85,6 +87,7 @@ export interface LabState {
 }
 
 export type LabAction =
+  | { readonly type: 'SET_ORIGINAL' }
   | {
       readonly type: 'PREVIEW_CONFIG';
       readonly config: ExperimentConfig;
@@ -502,12 +505,18 @@ export function createInitialLabState(
   const safeConfig = sanitizeExperimentConfig(initialConfig);
   return {
     activeConfig: safeConfig,
+    originalConfig: safeConfig,
     committedConfig: safeConfig,
     experimentRevision: 1,
     selectedObjectId: getFirstObjectId(safeConfig),
     simulationTimeSec: 0,
     isPlaying: false,
-    visualization: DEFAULT_VISUALIZATION_PREFERENCES,
+    visualization: {
+      ...DEFAULT_VISUALIZATION_PREFERENCES,
+      showVelocityVectors: false,
+      showForceVectors: false,
+      showAccelerationVectors: false,
+    },
     activeRequestId: null,
     tutorLoading: false,
     tutorError: null,
@@ -518,6 +527,16 @@ export function createInitialLabState(
 
 export function labReducer(state: LabState, action: LabAction): LabState {
   switch (action.type) {
+    case 'SET_ORIGINAL': {
+      const duration = evaluateExperimentAtTime(state.activeConfig, 0).totalDurationSec;
+      return {
+        ...state,
+        originalConfig: state.activeConfig,
+        simulationTimeSec: Math.min(duration, state.simulationTimeSec),
+        isPlaying: state.isPlaying && state.simulationTimeSec < duration,
+      };
+    }
+
     case 'PREVIEW_CONFIG': {
       const safeConfig = sanitizeExperimentConfig(action.config);
       const selectedObjectId = ensureValidSelectedObjectId(safeConfig, state.selectedObjectId);
@@ -558,6 +577,7 @@ export function labReducer(state: LabState, action: LabAction): LabState {
         ...state,
         activeConfig: targetConfig,
         previousCommittedConfig: state.committedConfig,
+        originalConfig: state.originalConfig.familyId === targetConfig.familyId ? state.originalConfig : targetConfig,
         committedConfig: targetConfig,
         changedParameterSummary: changes,
         experimentRevision: state.experimentRevision + 1,
@@ -581,6 +601,7 @@ export function labReducer(state: LabState, action: LabAction): LabState {
         ...state,
         activeConfig: nextConfig,
         previousCommittedConfig: state.committedConfig,
+        originalConfig: nextConfig,
         committedConfig: nextConfig,
         changedParameterSummary: changes,
         experimentRevision: state.experimentRevision + 1,
@@ -851,6 +872,7 @@ export function labReducer(state: LabState, action: LabAction): LabState {
       return {
         ...state,
         activeConfig: nextActiveConfig,
+        originalConfig: state.originalConfig.familyId === nextCommittedConfig.familyId ? state.originalConfig : nextCommittedConfig,
         committedConfig: nextCommittedConfig,
         previousCommittedConfig: nextPrevConfig,
         changedParameterSummary: nextChangedSummary,

@@ -169,7 +169,6 @@ export interface ParameterControlsProps {
   readonly selectedObjectId: string;
   readonly experimentRevision: number;
   readonly changedParameterSummary?: readonly string[];
-  readonly hasPreviousComparison?: boolean;
   readonly onSelectObject: (objectId: string) => void;
   /** Immediate 60fps local physics update (zero network calls). */
   readonly onPreviewConfig: (nextConfig: ExperimentConfig) => void;
@@ -190,7 +189,6 @@ export function ParameterControls({
   selectedObjectId,
   experimentRevision,
   changedParameterSummary,
-  hasPreviousComparison = false,
   onSelectObject,
   onPreviewConfig,
   onScheduleCommit,
@@ -349,20 +347,13 @@ export function ParameterControls({
 
   return (
     <div className="controls-stack">
-      <section className="panel-card" aria-label="Bodies & Launch Parameters">
-        <div className="panel-card-header">
+      <details className="panel-card parameter-section" open>
+        <summary className="panel-card-header">
           <h3 className="panel-heading">Parameters</h3>
           <span className="rev-pill tabular" title="Committed experiment revision">
             rev #{experimentRevision}
           </span>
-        </div>
-
-        {hasPreviousComparison && (
-          <div className="ref-saved-banner tabular">
-            <span className="ref-line-swatch" />
-            <span>Prior rev #{experimentRevision - 1} dashed for comparison</span>
-          </div>
-        )}
+        </summary>
 
         <div className="object-tabs">
           {objects.map((obj) => {
@@ -716,12 +707,10 @@ export function ParameterControls({
             );
           })()
         )}
-      </section>
+      </details>
 
-      <section className="panel-card" aria-label="Environment & Gravity">
-        <div className="panel-card-header">
-          <h3 className="panel-heading">Environment</h3>
-        </div>
+      <details className="panel-card parameter-section" open>
+        <summary className="panel-card-header"><h3 className="panel-heading">Environment</h3></summary>
 
         <div className="gravity-presets tabular" role="group" aria-label="Celestial Gravity Presets">
           {GRAVITY_PRESETS.map((gp) => {
@@ -812,7 +801,7 @@ export function ParameterControls({
             />
           )}
         </div>
-      </section>
+      </details>
     </div>
   );
 }

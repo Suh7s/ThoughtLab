@@ -25,6 +25,21 @@ export interface TelemetryAndPlotsProps {
   readonly onScrubTime: (timeSec: number) => void;
 }
 
+// Typeset only the engine's symbolic notation. Substituted values come from the engine verbatim.
+function Equation({ text }: { text: string }) {
+  const subscripts: Record<string, [string, string]> = {
+    x0: ['x', '0'], y0: ['y', '0'], vx0: ['v', 'x0'], vy0: ['v', 'y0'],
+    vy: ['v', 'y'], F_g: ['F', 'g'], F_d: ['F', 'd'], F_net: ['F', 'net'],
+    C_d: ['C', 'd'], v_t: ['v', 't'], groundHeightM: ['y', 'ground'],
+  };
+  return <>{text.split(/(\b\w+\b|\^2|\*)/).map((token, index) => {
+    const sub = subscripts[token];
+    if (sub) return <span key={index}>{sub[0]}<sub>{sub[1]}</sub></span>;
+    if (token === '^2') return <sup key={index}>2</sup>;
+    return ({ '*': '·', rho: 'ρ', pi: 'π', alpha: 'α', g_vec: 'g⃗', sqrt: '√' } as Record<string, string>)[token] ?? token;
+  })}</>;
+}
+
 const GRAPH_TABS: readonly {
   readonly id: GraphKind;
   readonly label: string;
@@ -87,7 +102,7 @@ export function TelemetryAndPlots({
 
   const prevSummary =
     previousMeasurements?.objectSummaries.find((s) => s.objectId === focusedObj?.objectId) ??
-    previousMeasurements?.objectSummaries[0];
+    (previousMeasurements?.objects.length === 1 && measurements.objects.length === 1 ? previousMeasurements.objectSummaries[0] : undefined);
 
   const accelMag = focusedObj
     ? Math.hypot(focusedObj.accelerationMpS2.x, focusedObj.accelerationMpS2.y)
@@ -157,7 +172,7 @@ export function TelemetryAndPlots({
     } else {
       // Optional reference curve from previousCommittedConfig in muted gray dashed (#64748B)
       if (previousTrajectory && previousTrajectory.samples.length > 1) {
-        const prevObjId = previousTrajectory.samples[0]?.objects[0]?.objectId;
+        const prevObjId = prevSummary?.objectId;
         if (prevObjId) {
           const refVals: { t: number; y: number }[] = [];
           for (const s of previousTrajectory.samples) {
@@ -173,7 +188,7 @@ export function TelemetryAndPlots({
           }
           series.push({
             id: 'ref-prior',
-            label: 'Prior rev',
+            label: `Original · ${prevSummary?.label}`,
             color: REFERENCE_TRAJECTORY_COLOR,
             dashed: '5 4',
             opacity: 0.72,
@@ -273,6 +288,7 @@ export function TelemetryAndPlots({
   }, [
     trajectory,
     previousTrajectory,
+    prevSummary,
     measurements,
     activeGraph,
     focusedObj,
@@ -423,7 +439,7 @@ export function TelemetryAndPlots({
           {measurements.equations.slice(0, 4).map((eq) => (
             <div key={eq.id} className="equation-item">
               <div className="eq-title">{eq.title}</div>
-              <div className="eq-formula">{eq.plainText}</div>
+              <div className="eq-formula"><Equation text={eq.plainText} /></div>
               {eq.substitutedText && (
                 <div className="eq-substituted">{eq.substitutedText}</div>
               )}

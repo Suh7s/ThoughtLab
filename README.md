@@ -23,7 +23,8 @@ ThoughtLab is a multimodal, simulation-aware AI physics laboratory built for rea
   - Three-column desktop workbench (Parameters | Dominant Interactive Canvas | Contextual Gemini Tutor) + top multimodal Question Composer + bottom SI Telemetry, Governing Equations, and synchronized plots (`y(t)`, `v_y(t)`, `|v|(t)`, `E(t)`), adapting into a 4-tab layout on mobile.
   - Independent per-quantity vector scaling (`px/(m/s)`, `px/(m/s²)`, `px/N`) with semantic color + line-style differentiation, non-overlapping label placement, and toggleable schematic Free-Body Diagram (FBD).
 - **Security & Cloud Run Architecture**
-  - Single-origin Express + Vite static bundle, non-root multi-stage `Dockerfile`, `GET /healthz` -> `200 {"status":"ok"}`, server-side Secret Manager credentials, per-IP rate limiting, concurrency caps, strict MIME/size bounds, and zero secret or raw audio retention.
+  - Single-origin Express + Vite static bundle, non-root multi-stage `Dockerfile`, server-side Secret Manager credentials, per-IP rate limiting, concurrency caps, strict MIME/size bounds, and zero secret or raw audio retention.
+  - For public uptime checks, use [`GET /api/health`](https://thoughtlab-6lzyed4kcq-as.a.run.app/api/health). It returns HTTP 200 with `{"status":"ok"}`. The container also serves `/healthz`. On the public Cloud Run URL, include the trailing slash when using that route: [`GET /healthz/`](https://thoughtlab-6lzyed4kcq-as.a.run.app/healthz/).
 
 ---
 

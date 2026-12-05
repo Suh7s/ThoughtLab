@@ -79,7 +79,7 @@ export function TutorDock({
   onCacheSpeech,
 }: TutorDockProps) {
   const [followupDraft, setFollowupDraft] = useState('');
-  const [predictionOpen, setPredictionOpen] = useState(true);
+  const [predictionOpen, setPredictionOpen] = useState(false);
   const [selectedGuess, setSelectedGuess] = useState<string | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -161,11 +161,11 @@ export function TutorDock({
         ];
 
   return (
-    <aside className="tutor-dock-card" aria-label="Contextual Gemini Physics Tutor">
+    <aside className="tutor-dock-card" aria-label="Contextual Gemini Tutor">
       <div className="tutor-dock-header">
         <div className="tutor-title-group">
           <h2 className="panel-heading" style={{ margin: 0 }}>
-            Contextual Gemini Tutor
+            Lab tutor
           </h2>
           <span className="rev-pill tabular">rev #{experimentRevision}</span>
         </div>
@@ -174,14 +174,14 @@ export function TutorDock({
             geminiConfigured ? 'conn-live' : 'conn-local'
           }`}
         >
-          {geminiConfigured ? 'Gemini Connected' : 'Deterministic + Ready'}
+          {geminiConfigured ? 'Gemini online' : 'Local mode'}
         </span>
       </div>
 
       {/* Grounded Experiment Context & Before/After Consequence Card */}
       <div className="grounded-state-card">
         <div className="grounded-title-row">
-          <span className="grounded-kicker">Active Experiment Understood</span>
+          <span className="grounded-kicker">Current experiment</span>
           <span className="grounded-mode tabular">
             {measurements.dragRegime === 'vacuum' ? 'Vacuum' : 'Air Drag'} · g=
             {measurements.gravityMpS2.toFixed(2)}
@@ -302,8 +302,7 @@ export function TutorDock({
         {feed.length === 0 && !tutorLoading && (
           <div className="tutor-empty-state">
             <p className="empty-subtext">
-              Adjust any parameter on the left or ask a question above — Gemini grounds every
-              numerical claim on authoritative SI simulation state.
+              Ask about the motion you see, or change a parameter to compare the results.
             </p>
             <div className="suggested-prompts-row" style={{ marginTop: '0.45rem' }}>
               {quickExplorations.map((q) => (

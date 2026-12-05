@@ -104,6 +104,23 @@ describe('ThoughtLab Client State, Stale-Revision Guard & Action Reducer', () =>
     expect(afterRedundantCommit.experimentRevision).toBe(2);
   });
 
+  it('keeps the original run through live edits and commits until the learner replaces it', () => {
+    const earth = createInitialLabState();
+    const moon = { ...DEFAULT_PROJECTILE_CONFIG, params: { ...DEFAULT_PROJECTILE_CONFIG.params, gravityMpS2: 1.62 } };
+    const mars = { ...moon, params: { ...moon.params, gravityMpS2: 3.72 } };
+    const preview = labReducer(earth, { type: 'PREVIEW_CONFIG', config: moon });
+    const committed = labReducer(preview, { type: 'COMMIT_CONFIG' });
+    const edited = labReducer(committed, { type: 'COMMIT_CONFIG', config: mars });
+    expect(preview.originalConfig).toBe(earth.activeConfig);
+    expect(edited.originalConfig).toBe(earth.activeConfig);
+    expect(edited.previousCommittedConfig?.params.gravityMpS2).toBe(1.62);
+    const rebased = labReducer(edited, { type: 'SET_ORIGINAL' });
+    expect(rebased.originalConfig).toBe(edited.activeConfig);
+    expect(rebased.experimentRevision).toBe(edited.experimentRevision);
+    const switched = labReducer(rebased, { type: 'SWITCH_FAMILY', familyId: 'comparative_free_fall' });
+    expect(switched.originalConfig).toBe(switched.activeConfig);
+  });
+
   it('rejects stale TutorResponses whose baseRevision is older than active committed revision', () => {
     expect(
       shouldAcceptTutorResponse({ requestId: 'req-1', baseRevision: 1 }, 2, 'req-2'),
@@ -215,6 +232,7 @@ describe('ThoughtLab Client State, Stale-Revision Guard & Action Reducer', () =>
       expect(state.activeConfig.params.dragRegime).toBe('quadratic_air_drag');
     }
     expect(state.experimentRevision).toBe(3);
+    expect(state.originalConfig).toEqual(DEFAULT_FREE_FALL_CONFIG);
 
     // 3. SET_VISUALIZATION updates activeGraph and vector toggles
     state = labReducer(state, { type: 'TUTOR_REQUEST_STARTED', requestId: 'req-vis' });
@@ -470,7 +488,9 @@ describe('Distinct Per-Quantity SI Vector Scaling & Isotropic Viewport', () => {
     expect(html).toContain('Projectile Motion');
     expect(html).toContain('Comparative Free Fall');
     expect(html).toContain('Independent SI scales');
-    expect(html).toContain('SCHEMATIC FBD');
+    expect(html).toContain('FBD Inset');
+    expect(html).not.toContain('SCHEMATIC FBD');
+    expect(html).toContain('Trajectory legend');
     expect(html).toContain('Governing Equations');
     expect(html).toContain('Contextual Gemini Tutor');
     expect(html).toContain('Voice: idle');
