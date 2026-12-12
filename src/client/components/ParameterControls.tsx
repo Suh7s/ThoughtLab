@@ -166,6 +166,7 @@ function NumericSliderField({
 }
 
 export interface ParameterControlsProps {
+  readonly simple?: boolean;
   readonly config: ExperimentConfig;
   readonly selectedObjectId: string;
   readonly experimentRevision: number;
@@ -186,6 +187,7 @@ function matchesChangedToken(
 }
 
 export function ParameterControls({
+  simple,
   config,
   selectedObjectId,
   experimentRevision,
@@ -194,6 +196,9 @@ export function ParameterControls({
   onPreviewConfig,
   onScheduleCommit,
 }: ParameterControlsProps) {
+  const [allControls,setAllControls] = useState(false);
+  const easy=simple && !allControls;
+  const toggle=simple && <button className="more-controls" onClick={()=>setAllControls(!allControls)}>{easy?'Show all controls':'Fewer controls'}</button>;
   if (config.familyId === 'inclined_plane') {
     function withValue(key: typeof RAMP_CONTROLS[number]['key'], value: number) {
       const params = { ...ramp.params, [key]: value };
@@ -205,13 +210,13 @@ export function ParameterControls({
       <div className="panel-card-header"><h3 className="panel-heading">Ramp settings</h3></div>
       {RAMP_CONTROLS.map(field => {
         const max = field.key === 'kineticFrictionCoeff' ? ramp.params.staticFrictionCoeff : field.max;
-        return <NumericSliderField key={field.key} id={field.key} label={field.label} symbol={field.symbol}
+        return <NumericSliderField key={field.key} id={field.key} label={easy ? ({inclineAngleDeg:'Tilt',staticFrictionCoeff:'Grip at rest',kineticFrictionCoeff:'Grip while sliding'})[field.key] : field.label} symbol={field.symbol}
           value={ramp.params[field.key]} unit={field.unit} step={field.step}
           sliderMin={field.min} inputMin={field.min} sliderMax={max} inputMax={max}
           onPreview={v => onPreviewConfig(withValue(field.key, v))}
           onCommit={v => onScheduleCommit(withValue(field.key, v), true)} />;
       })}
-      <p className="muted-note">The block starts from rest. Static friction sets the tipping point for sliding. Kinetic friction controls acceleration once moving.</p>
+      {toggle}<p className="muted-note">The block starts from rest. Static friction sets the tipping point for sliding. Kinetic friction controls acceleration once moving.</p>
     </section>;
   }
 
@@ -353,7 +358,8 @@ export function ParameterControls({
   };
 
   return (
-    <div className="controls-stack">
+    <div className={easy?'controls-stack easy':'controls-stack'}>
+      {toggle}
       <details className="panel-card parameter-section" open>
         <summary className="panel-card-header">
           <h3 className="panel-heading">Parameters</h3>
@@ -461,7 +467,7 @@ export function ParameterControls({
                   <>
                     <NumericSliderField
                       id="proj-speed"
-                      label="Launch Speed"
+                      label={easy?'How fast?':'Launch Speed'}
                       symbol="v₀"
                       unit="m/s"
                       value={body.launchSpeedMpS}
@@ -476,7 +482,7 @@ export function ParameterControls({
                     />
                     <NumericSliderField
                       id="proj-angle"
-                      label="Launch Angle"
+                      label={easy?'Aim upward':'Launch Angle'}
                       symbol="θ"
                       unit="deg"
                       value={body.launchAngleDeg}
@@ -527,7 +533,7 @@ export function ParameterControls({
 
                 <NumericSliderField
                   id="proj-y0"
-                  label="Initial Height"
+                  label={easy?'Start height':'Initial Height'}
                   symbol="y₀"
                   unit="m"
                   value={body.y0M}
@@ -633,7 +639,7 @@ export function ParameterControls({
               <div className="param-fields-group">
                 <NumericSliderField
                   id="ff-mass"
-                  label="Body Mass"
+                  label={easy?'Mass':'Body Mass'}
                   symbol="m"
                   unit="kg"
                   value={body.massKg}
@@ -648,7 +654,7 @@ export function ParameterControls({
                 />
                 <NumericSliderField
                   id="ff-y0"
-                  label="Drop Height"
+                  label={easy?'Start height':'Drop Height'}
                   symbol="y₀"
                   unit="m"
                   value={body.y0M}

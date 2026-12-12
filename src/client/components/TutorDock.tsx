@@ -1,3 +1,4 @@
+import { describe, type Level } from '../state/discovery';
 import { useEffect, useRef, useState } from 'react';
 import type {
   ExperimentConfig,
@@ -10,6 +11,7 @@ import type { SpeechAudioPayload, SpeechPlayerControls } from '../hooks/useSpeec
 import type { TutorErrorState, TutorFeedEntry } from '../state/labReducer';
 
 export interface TutorDockProps {
+  readonly mode?: Level;
   readonly activeConfig: ExperimentConfig;
   readonly experimentRevision: number;
   readonly measurements: SimulationMeasurements;
@@ -63,6 +65,7 @@ function formatSignedDelta(delta: number, unit: string, digits = 2): string {
 }
 
 export function TutorDock({
+  mode,
   activeConfig,
   experimentRevision,
   measurements,
@@ -180,7 +183,7 @@ export function TutorDock({
             geminiConfigured ? 'conn-live' : 'conn-local'
           }`}
         >
-          {geminiConfigured ? 'Gemini online' : 'Local mode'}
+          {geminiConfigured ? 'Gemini online' : 'Gemini offline'}
         </span>
       </div>
 
@@ -194,7 +197,7 @@ export function TutorDock({
           </span>
         </div>
         <div className="grounded-exp-name">{activeConfig.title}</div>
-        <p className="grounded-principle">{governingPrincipleText}</p>
+        <p className="grounded-principle">{mode?describe(activeConfig,measurements,mode):governingPrincipleText}</p>
 
         {/* Measured Consequence Diff when Previous Revision Exists */}
         {!isRamp && changedParameterSummary &&
@@ -271,7 +274,7 @@ export function TutorDock({
             {selectedGuess && (
               <div className="prediction-feedback">
                 <strong>
-                  {selectedGuess === predictionChallenge.correct ? 'Exact! ' : 'Check SI law: '}
+                  {selectedGuess === predictionChallenge.correct ? 'You got it! ' : 'Here’s why. '}
                 </strong>
                 {predictionChallenge.reason}{' '}
                 <button
@@ -282,7 +285,7 @@ export function TutorDock({
                     onSendQuestion(predictionChallenge.followupPrompt, 'user_question')
                   }
                 >
-                  Ask Gemini deeper →
+                  {geminiConfigured?'Ask Gemini deeper':'Explain'} →
                 </button>
               </div>
             )}
@@ -308,7 +311,7 @@ export function TutorDock({
         {feed.length === 0 && !tutorLoading && (
           <div className="tutor-empty-state">
             <p className="empty-subtext">
-              Ask about the motion you see, or change a parameter to compare the results.
+              {geminiConfigured===false?'Try a command below or change a parameter to see a comparison.':'Ask about the motion you see, or change a parameter to compare the results.'}
             </p>
             <div className="suggested-prompts-row" style={{ marginTop: '0.45rem' }}>
               {quickExplorations.map((q) => (
@@ -450,7 +453,7 @@ export function TutorDock({
         <input
           type="text"
           className="followup-input"
-          placeholder="Ask a follow-up about this state…"
+          placeholder={geminiConfigured===false?'Try “Moon” or “Mars”':"Ask a follow-up about this state…"}
           maxLength={1400}
           value={followupDraft}
           onChange={(e) => setFollowupDraft(e.target.value)}

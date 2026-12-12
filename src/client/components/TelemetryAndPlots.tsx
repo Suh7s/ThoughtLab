@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type {
+  VisualizationPreferences,
   ExperimentCapability,
   ExperimentTrajectoryData,
   GraphKind,
@@ -12,6 +13,7 @@ import {
 } from '../visualization/vectorScaling';
 
 export interface TelemetryAndPlotsProps {
+  readonly reveal?: (patch:Partial<VisualizationPreferences>)=>void;
   readonly measurements: SimulationMeasurements;
   readonly previousMeasurements?: SimulationMeasurements;
   readonly trajectory: ExperimentTrajectoryData;
@@ -26,7 +28,20 @@ export interface TelemetryAndPlotsProps {
 }
 
 // Typeset only the engine's symbolic notation. Substituted values come from the engine verbatim.
-function Equation({ text }: { text: string }) {
+function Equation({ text, reveal }: { text: string, reveal: TelemetryAndPlotsProps['reveal'] }) {
+  const links:Record<string,[string,Partial<VisualizationPreferences>]> = {
+    g:['Show gravitational force',{showForceVectors:true}],
+    m:['Show forces on the mass',{showForceVectors:true}],
+    a:['Show acceleration',{showAccelerationVectors:true}],
+    v:['Show velocity',{showVelocityVectors:true}],
+    vy:['Show velocity components',{showVelocityVectors:true,showVectorComponents:true}],
+    F_g:['Show weight',{showForceVectors:true}],
+    F_net:['Show net force',{showForceVectors:true}],
+    F_d:['Show drag',{showForceVectors:true}],
+    N:['Show forces',{showForceVectors:true}],
+    x:['Show trajectory',{showTrajectoryTrail:true}],
+    y:['Show trajectory',{showTrajectoryTrail:true}],
+  };
   const subscripts: Record<string, [string, string]> = {
     x0: ['x', '0'], y0: ['y', '0'], vx0: ['v', 'x0'], vy0: ['v', 'y0'],
     vy: ['v', 'y'], F_g: ['F', 'g'], F_d: ['F', 'd'], F_net: ['F', 'net'],
@@ -34,6 +49,8 @@ function Equation({ text }: { text: string }) {
   };
   return <>{text.split(/(\b\w+\b|\^2|\*)/).map((token, index) => {
     const sub = subscripts[token];
+    const link=links[token];
+    if(link && reveal) return <button type="button" className="symbol-link" key={index} title={link[0]} aria-label={token+' · '+link[0]} onClick={()=>reveal(link[1])}>{sub?<>{sub[0]}<sub>{sub[1]}</sub></>:token}</button>;
     if (sub) return <span key={index}>{sub[0]}<sub>{sub[1]}</sub></span>;
     if (token === '^2') return <sup key={index}>2</sup>;
     return ({ '*': '·', rho: 'ρ', pi: 'π', alpha: 'α', g_vec: 'g⃗', sqrt: '√' } as Record<string, string>)[token] ?? token;
@@ -82,6 +99,7 @@ function renderDeltaChip(
 }
 
 export function TelemetryAndPlots({
+  reveal,
   measurements,
   previousMeasurements,
   trajectory,
@@ -435,11 +453,12 @@ export function TelemetryAndPlots({
         <div className="panel-card-header">
           <h3 className="panel-heading">Governing Equations &amp; Assumptions</h3>
         </div>
+        <small className="eq-help">Select an underlined symbol to show it on stage.</small>
         <div className="equation-list tabular">
-          {measurements.equations.slice(0, 4).map((eq) => (
+          {measurements.equations.map((eq) => (
             <div key={eq.id} className="equation-item">
               <div className="eq-title">{eq.title}</div>
-              <div className="eq-formula"><Equation text={eq.plainText} /></div>
+              <div className="eq-formula"><Equation reveal={reveal} text={eq.plainText} /></div>
               {eq.substitutedText && (
                 <div className="eq-substituted">{eq.substitutedText}</div>
               )}

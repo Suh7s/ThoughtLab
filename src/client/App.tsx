@@ -32,18 +32,75 @@ import {
 } from './state/labReducer';
 import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
 
+import { Discovery, entry, curveFromHash, tools, type Tool, type Entry } from './components/Discovery';
+import { parseRun, levels, VERSION, describe, csv, download, series, type Level, type Run } from './state/discovery';
+import { localTurn } from './state/localGuide';
+
+const staticEdition = import.meta.env.MODE === 'pages';
+const notesKey = 'thoughtlab.notes.v1';
+const sharedRun = parseRun((globalThis.location?.hash ?? ''));
+const initialCurve = curveFromHash((globalThis.location?.hash ?? ''));
+function readNotes():Entry[] {
+  if(typeof window==='undefined')return [];
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(notesKey) || '[]');
+    if(Array.isArray(saved)) return saved.slice(0,50).filter(n=>n && parseRun(JSON.stringify(n.run)) &&
+      typeof n.note==='string' && typeof n.result==='string' && (!n.explanation || typeof n.explanation==='string'));
+  } catch { /* Storage may be disabled. */ }
+  return [];
+}
 const PARAMETER_COMMIT_DEBOUNCE_MS = 650;
 
 export type MobileWorkspaceTab = 'stage' | 'parameters' | 'tutor' | 'analysis';
 
 export function App() {
-  const [state, dispatch] = useReducer(labReducer, undefined, () => createInitialLabState());
+  const [state, dispatch] = useReducer(labReducer, undefined, () => {
+    const base=createInitialLabState(sharedRun?.config);
+    return {...base,originalConfig:sharedRun?.original ?? base.activeConfig};
+  });
+  const [mode,setMode]=useState<Level>(sharedRun?.mode ?? 'Learn');
+  const [language,setLanguage]=useState('Match my question');
+  const [tool,setTool]=useState<Tool|null>(initialCurve?'More labs':null);
+  const [task,setTask]=useState(sharedRun?.task || '');
+  const [notice,setNotice]=useState((globalThis.location?.hash ?? '') && !sharedRun && !initialCurve ? 'This link could not be opened. Showing the default experiment.' : '');
+  const [log,setLog]=useState<Entry[]>([]);
+  const [notes,setNotes]=useState(readNotes);
+  const [storageError,setStorageError]=useState(false);
+  const run: Run = {version:VERSION,config:state.activeConfig,mode,task,
+    original:state.originalConfig.familyId===state.activeConfig.familyId?state.originalConfig:state.activeConfig};
+  const updateNotes=(items:Entry[])=>{
+    setNotes(items);
+    try {localStorage.setItem(notesKey,JSON.stringify(items));setStorageError(false);} catch {setStorageError(true);}
+  };
+  const save=(item:Entry)=>updateNotes([item,...notes].slice(0,50));
+  const lastRevision=useRef(0);
+  useEffect(()=>{
+    if(lastRevision.current===state.experimentRevision)return;
+    lastRevision.current=state.experimentRevision;
+    const item=entry({...run,config:state.committedConfig},state.changedParameterSummary?.join(' · '));
+    setLog(prev=>[item,...prev].slice(0,30));
+  },[state.experimentRevision]);
+  useEffect(()=>{
+    const refresh=()=>location.reload();
+    window.addEventListener('hashchange',refresh);
+    return ()=>window.removeEventListener('hashchange',refresh);
+  },[]);
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [lastModality, setLastModality] = useState<'text' | 'voice'>('text');
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>('stage');
   const speechPlayer = useSpeechPlayer();
+  const local = staticEdition || capabilities?.geminiConfigured === false || healthOk===false;
+  const preferences=useRef({mode,language,local});
+  preferences.current={mode,language,local};
+  function tutorHistory(){
+    const pref=preferences.current;
+    return [...stateRef.current.history.slice(-9),{
+      role:'user' as const, text:'My learning preference is '+pref.mode+'. '+levels[pref.mode]+' Answer language preference — '+pref.language+'.',
+      modality:'text' as const,experimentRevision:stateRef.current.experimentRevision,timestampIso:new Date().toISOString(),
+    }];
+  }
 
   // Live mutable refs for async callbacks, stale-revision guard, and 60fps RAF loop
   const stateRef = useRef(state);
@@ -81,7 +138,7 @@ export function App() {
       }
     }
 
-    void probeBackend();
+    if(!staticEdition) void probeBackend();
     return () => {
       controller.abort();
     };
@@ -210,13 +267,15 @@ export function App() {
       const wantSpeech = speechRef.current.autoSpeak && !speechRef.current.isMuted;
 
       try {
-        const response = await postTextTutorTurn(
+        const response = preferences.current.local
+          ? localTurn(requestId,params.message,params.context,preferences.current.mode,params.trigger==='parameter_change')
+          : await postTextTutorTurn(
           {
             requestId,
             trigger: params.trigger,
             message: params.message,
             context: params.context,
-            history: stateRef.current.history,
+            history: tutorHistory(),
             ...(wantSpeech ? { wantSpeech: true } : {}),
           },
           controller.signal,
@@ -278,6 +337,7 @@ export function App() {
 
   const commitConfigAndExplain = useCallback(
     (candidateConfig: ExperimentConfig, resetPlayback = false) => {
+      setNotice('');
       const safeNext = sanitizeExperimentConfig(candidateConfig);
       const current = stateRef.current;
       const changes = computeChangedParameterSummary(current.committedConfig, safeNext);
@@ -352,6 +412,7 @@ export function App() {
         commitDebounceRef.current = null;
       }
       cancelInFlightTutorRequest();
+      setNotice('');setTask('');setMobileTab('stage');
       dispatch({ type: 'SWITCH_FAMILY', familyId });
     },
     [cancelInFlightTutorRequest],
@@ -359,6 +420,7 @@ export function App() {
 
   const handleApplyPreset = useCallback(
     (preset: ExperimentPreset) => {
+      setNotice('');setTask('');
       if (commitDebounceRef.current !== null) {
         window.clearTimeout(commitDebounceRef.current);
         commitDebounceRef.current = null;
@@ -377,6 +439,7 @@ export function App() {
         commitDebounceRef.current = null;
       }
 
+      setMobileTab('tutor');setNotice('');
       let cur = stateRef.current;
       const uncommittedDiff = computeChangedParameterSummary(cur.committedConfig, cur.activeConfig);
       let activeRev = cur.experimentRevision;
@@ -473,7 +536,7 @@ export function App() {
             mimeType: clip.mimeType,
             durationMs: clip.durationMs,
             context,
-            history: cur.history,
+            history: tutorHistory(),
             ...(wantSpeech ? { wantSpeech: true } : {}),
           },
           controller.signal,
@@ -547,11 +610,33 @@ export function App() {
     }
   }, []);
 
+  function loadRun(next:Run,play=false,feedback=''){
+    if(commitDebounceRef.current!==null) window.clearTimeout(commitDebounceRef.current);
+    cancelInFlightTutorRequest();
+    speechPlayer.stopSpeech();
+    dispatch({type:'LOAD_RUN',config:next.config,original:next.original,play});
+    setTask(next.task);setMode(next.mode);setNotice(feedback);setTool(null);
+    setMobileTab('stage');setLibraryOpen(false);
+  }
+  function openTool(next:Tool){
+    if(commitDebounceRef.current!==null){
+      window.clearTimeout(commitDebounceRef.current);
+      commitDebounceRef.current=null;
+      commitConfigAndExplain(stateRef.current.activeConfig);
+    }
+    setTool(next);
+    setLibraryOpen(false);
+    dispatch({type:'SET_PLAYING',isPlaying:false});
+  }
   const experiments = capabilities?.experiments ?? SUPPORTED_EXPERIMENT_CAPABILITIES;
   const activeCapability = experiments.find((e) => e.id === state.activeConfig.familyId);
 
   return (
-    <div className="workstation-shell">
+    <div className="workstation-shell" data-level={mode}>
+      {tool && <Discovery key={tool} tool={tool} open={openTool} close={()=>setTool(null)} run={run} trajectory={trajectory}
+        load={loadRun} notes={notes} history={log} save={save} forget={()=>updateNotes([])}
+        language={language} setLanguage={setLanguage} online={!local} initialCurve={initialCurve}
+        explanation={[...state.feed].reverse().find(f=>f.role==='tutor' && f.baseRevision===state.experimentRevision)?.text}/>}
       {/* 1. Compact Product Header */}
       <header className="workstation-header">
         <div className="header-top-row">
@@ -562,7 +647,9 @@ export function App() {
               <path d="M5 24c4 1 12-4 18-10" stroke="var(--bg-main)" strokeWidth="1.8" />
             </svg>
             <h1 className="brand-title">ThoughtLab</h1>
-            <span className="brand-tagline">Physics lab</span>
+            <select className="level-switch" aria-label="Learning level" value={mode} onChange={e=>{
+              setMode(e.target.value as Level);setNotice('');
+            }}>{Object.keys(levels).map(l=><option key={l}>{l}</option>)}</select>
           </div>
 
           <div className="family-switcher" role="tablist" aria-label="Experiment Family">
@@ -596,11 +683,11 @@ export function App() {
           <div className="header-tools">
             <span className="lab-status" title={`Engine: ${healthOk ? 'online' : 'local'} · Gemini: ${capabilities?.configuredModel ?? 'checking'} · +x right, +y up · ${COORDINATE_CONVENTION.unitSystem}`}>
               <i className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`} />
-              {capabilities?.geminiConfigured ? 'Tutor online' : healthOk === null ? 'Connecting' : 'Local lab'}
+              {capabilities?.geminiConfigured ? 'Tutor online' : !local && healthOk === null ? 'Connecting' : 'Local lab'}
             </span>
             <button className="library-trigger" aria-expanded={libraryOpen} aria-controls="experiment-library" onClick={() => setLibraryOpen(!libraryOpen)}>
               <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="4" height="14" rx="1"/><path d="M9 3v14m3-14 4 14"/></svg>
-              Experiments <span aria-hidden="true">{libraryOpen ? '−' : '+'}</span>
+              Presets <span aria-hidden="true">{libraryOpen ? '−' : '+'}</span>
             </button>
           </div>
         </div>
@@ -629,7 +716,28 @@ export function App() {
       </header>
 
       {/* 2. Prominent Natural-Language Question Composer Bar */}
-      <QuestionComposerBar
+      <nav className="discovery-tools" aria-label="Discovery tools">
+        {tools.map(t=><button key={t} onClick={()=>openTool(t)}>{t}</button>)}
+      </nav>
+      {(task || notice || storageError) && <div className="lab-banner" role="status">
+        <div>{task && <p><strong>Shared question · </strong>{task}</p>}{notice && <p>{notice}</p>}
+        {storageError && <p>Browser storage unavailable. Export notes before leaving this page.</p>}</div>
+        <button aria-label="Dismiss notice" onClick={()=>{setNotice('');setTask('');setStorageError(false);}}>×</button>
+      </div>}
+      {mode!=='Learn' && <div className="level-intro">
+        {mode==='Explore' ? <>
+          <span>{describe(state.activeConfig,measurements,mode)}</span>
+          <button onClick={()=>openTool('Challenge')}>Make a guess →</button>
+        </> : mode==='Advanced'? <>
+          <span>{describe(state.activeConfig,measurements,mode)}</span>
+          <button onClick={()=>{setMobileTab('analysis');requestAnimationFrame(()=>document.querySelector('.equation-list')?.scrollIntoView({block:'center'}));}}>See equations ↓</button>
+        </> : <>
+          <span>{describe(state.activeConfig,measurements,mode)}</span>
+          <button onClick={()=>openTool('Research')}>Sweep inputs</button>
+          <button onClick={()=>download('trajectory.csv',csv(series(trajectory)),'text/csv')}>Export CSV</button>
+        </>}
+      </div>}
+      <QuestionComposerBar local={local}
         feed={state.feed}
         tutorLoading={state.tutorLoading}
         tutorError={state.tutorError}
@@ -671,7 +779,7 @@ export function App() {
           <div
             className={`col-parameters ${mobileTab === 'parameters' ? 'mob-active' : 'mob-hidden'}`}
           >
-            <ParameterControls
+            <ParameterControls simple={mode==='Explore'}
               config={state.activeConfig}
               selectedObjectId={state.selectedObjectId}
               experimentRevision={state.experimentRevision}
@@ -723,7 +831,7 @@ export function App() {
 
           {/* Right Column (~332px): Grounded Contextual Gemini Tutor */}
           <div className={`col-tutor ${mobileTab === 'tutor' ? 'mob-active' : 'mob-hidden'}`}>
-            <TutorDock
+            <TutorDock mode={mode}
               activeConfig={state.activeConfig}
               experimentRevision={state.experimentRevision}
               measurements={measurements}
@@ -732,7 +840,7 @@ export function App() {
               feed={state.feed}
               tutorLoading={state.tutorLoading}
               tutorError={state.tutorError}
-              geminiConfigured={capabilities ? capabilities.geminiConfigured : null}
+              geminiConfigured={local ? false : capabilities ? capabilities.geminiConfigured : null}
               speechPlayer={speechPlayer}
               onSendQuestion={handleSendQuestion}
               onSwitchFamily={handleSwitchFamily}
@@ -747,6 +855,11 @@ export function App() {
         {/* 4. Bottom Scientific Analysis Region (Measurements + Deltas, Equations, Plots) */}
         <div className={`region-analysis ${mobileTab === 'analysis' ? 'mob-active' : 'mob-hidden'}`}>
           <TelemetryAndPlots
+            reveal={(patch)=>{
+              dispatch({type:'PATCH_VISUALIZATION',patch});
+              setMobileTab('stage');
+              requestAnimationFrame(()=>document.querySelector('.stage-card')?.scrollIntoView({block:'nearest'}));
+            }}
             measurements={measurements}
             previousMeasurements={originalMeasurements}
             trajectory={trajectory}

@@ -145,6 +145,10 @@ export function useSpeechPlayer(): SpeechPlayerControls {
       if (isMuted || !text.trim()) return;
       stopSpeech();
 
+      if (import.meta.env.MODE === 'pages') {
+        playBrowserSpeechFallback(entryId,text);
+        return;
+      }
       if (cachedAudio?.audioBase64) {
         await playBase64Audio(entryId, cachedAudio, text);
         return;

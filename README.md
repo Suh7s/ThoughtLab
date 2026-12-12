@@ -5,7 +5,18 @@
 
 **Don't memorize physics. Discover it.**
 
-- **Live Public URL (Cloud Run — `asia-southeast1`)**: https://thoughtlab-6lzyed4kcq-as.a.run.app
+**[Open the public lab](https://suh7s.github.io/ThoughtLab/)**
+
+The public edition runs in your browser without sign-in. Try the **Friction ramp** and choose **Challenge** to predict whether the block will slip. Change the learning level beside the logo to explore at your own pace.
+
+- The three animated experiments include original and current comparisons, vector layers and linked equations. **More labs** opens 25 additional interactive graphs with assumptions and units.
+- **Notebook** saves observations on this device. Export your notes before clearing browser data. **Share** creates a link containing the setup, original comparison, learning level and optional assignment. Keep personal details out of shared text.
+- **Measure** compares local video points or CSV readings with the simulation. **Research** exports time series, trial sweeps, equations, JSON and a Jupyter notebook. These are educational models. Validate assumptions and measurements independently before relying on the results.
+- The public guide recognises a limited set of commands such as “Mars”, “Moon” and “ramp 35 degrees”. Gemini conversations, language preferences and microphone questions require the server edition with a valid key.
+
+To reproduce the Pages build, run `npm run build:pages`. Publish only `dist/pages/` and an empty `.nojekyll` to the dedicated `gh-pages` branch. The Pages site runs independently of the Cloud Run workflow.
+
+## Server edition
 
 ThoughtLab is a multimodal, simulation-aware AI physics laboratory built for real physical intuition. Learners ask open-ended physics questions by text or push-to-talk voice, Gemini configures a deterministic classical-mechanics experiment, and an interactive scientific workstation visualizes motion, vectors, governing equations, graphs, and grounded explanations in SI units.
 
@@ -28,7 +39,7 @@ ThoughtLab is a multimodal, simulation-aware AI physics laboratory built for rea
   - Independent per-quantity vector scaling (`px/(m/s)`, `px/(m/s²)`, `px/N`) with semantic color + line-style differentiation, non-overlapping label placement, and toggleable schematic Free-Body Diagram (FBD).
 - **Security & Cloud Run Architecture**
   - Single-origin Express + Vite static bundle, non-root multi-stage `Dockerfile`, server-side Secret Manager credentials, per-IP rate limiting, concurrency caps, strict MIME/size bounds, and zero secret or raw audio retention.
-  - For public uptime checks, use [`GET /api/health`](https://thoughtlab-6lzyed4kcq-as.a.run.app/api/health). It returns HTTP 200 with `{"status":"ok"}`. The container also serves `/healthz`. On the public Cloud Run URL, include the trailing slash when using that route: [`GET /healthz/`](https://thoughtlab-6lzyed4kcq-as.a.run.app/healthz/).
+  - The Express server supports `/api/health` and `/healthz`. The static Pages edition has no API endpoints.
 
 ---
 

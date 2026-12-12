@@ -8,6 +8,7 @@ import { STARTER_CURIOSITY_PROMPTS } from '../state/presets';
 export type VoiceUiState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
 
 export interface QuestionComposerBarProps {
+  readonly local?: boolean;
   readonly feed: readonly TutorFeedEntry[];
   readonly tutorLoading: boolean;
   readonly tutorError: TutorErrorState | null;
@@ -50,6 +51,7 @@ export function deriveVoiceUiState(params: {
 }
 
 export function QuestionComposerBar({
+  local,
   feed,
   tutorLoading,
   tutorError,
@@ -87,7 +89,7 @@ export function QuestionComposerBar({
 
   return (
     <section className="top-composer-shell" aria-label="Natural Language Physics Question Composer">
-      <div className="composer-caption">Explore a question</div>
+      <div className="composer-caption">{local?'Quick experiments':'Explore a question'}</div>
       <div className="composer-main-row">
         {recorder.status === 'recording' || recorder.status === 'requesting_permission' ? (
           <div className="voice-listening-strip tabular" role="region" aria-label="Voice Capture Active">
@@ -126,7 +128,7 @@ export function QuestionComposerBar({
               id="top-physics-question-input"
               type="text"
               className="top-composer-input"
-              placeholder="What if we launched a ball on the Moon?"
+              placeholder={local ? 'Try “Moon” or “ramp 35 degrees”' : "What if we launched a ball on the Moon?"}
               maxLength={1400}
               value={questionDraft}
               onChange={(e) => setQuestionDraft(e.target.value)}
@@ -134,7 +136,7 @@ export function QuestionComposerBar({
 
             <button
               type="button"
-              className="btn-mic-integrated"
+              className="btn-mic-integrated" style={local?{display:'none'}:undefined}
               disabled={!recorder.isSupported || tutorLoading}
               onClick={() => void recorder.startRecording()}
               title={
@@ -155,7 +157,7 @@ export function QuestionComposerBar({
               className="btn-ask"
               disabled={!questionDraft.trim() || tutorLoading}
             >
-              {tutorLoading ? 'Thinking…' : 'Ask'} <span aria-hidden="true">↑</span>
+              {tutorLoading ? 'Thinking…' : local ? 'Try' : 'Ask'} <span aria-hidden="true">↑</span>
             </button>
           </form>
         )}

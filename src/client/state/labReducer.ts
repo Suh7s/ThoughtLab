@@ -89,6 +89,7 @@ export interface LabState {
 }
 
 export type LabAction =
+  | { type: 'LOAD_RUN'; config: ExperimentConfig; original?: ExperimentConfig; play: boolean }
   | { readonly type: 'SET_ORIGINAL' }
   | {
       readonly type: 'PREVIEW_CONFIG';
@@ -538,6 +539,15 @@ export function createInitialLabState(
 
 export function labReducer(state: LabState, action: LabAction): LabState {
   switch (action.type) {
+    case 'LOAD_RUN': {
+      const loaded = createInitialLabState(action.config);
+      return {
+        ...loaded, visualization: state.visualization, feed: state.feed, history: state.history,
+        experimentRevision: state.experimentRevision + 1,
+        originalConfig: action.original?.familyId === action.config.familyId ? sanitizeExperimentConfig(action.original) : loaded.activeConfig,
+        isPlaying: action.play && evaluateExperimentAtTime(loaded.activeConfig,0).totalDurationSec > 0,
+      };
+    }
     case 'SET_ORIGINAL': {
       const duration = evaluateExperimentAtTime(state.activeConfig, 0).totalDurationSec;
       return {

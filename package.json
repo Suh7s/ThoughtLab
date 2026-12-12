@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx src/server/dev.ts",
     "build": "npm run build:client && npm run build:server",
+    "build:pages": "vite build --mode pages --base ./ --outDir dist/pages",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node dist/server/server/index.js",
