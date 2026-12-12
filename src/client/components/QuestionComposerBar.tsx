@@ -1,3 +1,4 @@
+import { Icon } from './LabIcons';
 import { useState } from 'react';
 import type { TutorTriggerKind } from '../../shared/index.js';
 import type { SpeechAudioPayload, SpeechPlayerControls } from '../hooks/useSpeechPlayer';
@@ -62,6 +63,7 @@ export function QuestionComposerBar({
   onClearError,
   onCacheSpeech,
 }: QuestionComposerBarProps) {
+  const [suggest,setSuggest]=useState(false);
   const [questionDraft, setQuestionDraft] = useState('');
   const recorder = useVoiceRecorder(onSendVoiceClip);
 
@@ -83,12 +85,12 @@ export function QuestionComposerBar({
     const trimmed = questionDraft.trim();
     if (!trimmed || tutorLoading) return;
     const trigger: TutorTriggerKind = feed.length > 0 ? 'followup_question' : 'user_question';
-    setQuestionDraft('');
+    setQuestionDraft('');setSuggest(false);
     onSendQuestion(trimmed, trigger);
   };
 
   return (
-    <section className="top-composer-shell" aria-label="Natural Language Physics Question Composer">
+    <section onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setSuggest(false);}} onKeyDown={e=>{if(e.key==='Escape')setSuggest(false);}} className="top-composer-shell" aria-label="Natural Language Physics Question Composer">
       <div className="composer-caption">{local?'Quick experiments':'Explore a question'}</div>
       <div className="composer-main-row">
         {recorder.status === 'recording' || recorder.status === 'requesting_permission' ? (
@@ -124,11 +126,12 @@ export function QuestionComposerBar({
             <label htmlFor="top-physics-question-input" className="sr-only">
               Ask any physics question or configure an experiment
             </label>
-            <input
+            <Icon name="spark" size={21}/>
+            <input onFocus={()=>setSuggest(true)} onClick={()=>setSuggest(true)}
               id="top-physics-question-input"
               type="text"
               className="top-composer-input"
-              placeholder={local ? 'Try “Moon” or “ramp 35 degrees”' : "What if we launched a ball on the Moon?"}
+              placeholder={local ? 'Try “Mars” or “pendulum”' : "What if we launched a ball on the Moon?"}
               maxLength={1400}
               value={questionDraft}
               onChange={(e) => setQuestionDraft(e.target.value)}
@@ -153,17 +156,20 @@ export function QuestionComposerBar({
             </button>
 
             <button
-              type="submit"
+              type="submit" aria-label={local?'Try experiment':'Ask question'}
               className="btn-ask"
               disabled={!questionDraft.trim() || tutorLoading}
             >
-              {tutorLoading ? 'Thinking…' : local ? 'Try' : 'Ask'} <span aria-hidden="true">↑</span>
+              {tutorLoading?<i className="pulse-dot"/>:<Icon name="send" size={17}/>}
             </button>
           </form>
         )}
 
         {/* Explicit Multimodal Voice State & Speech Playback Controls */}
-        <details className="audio-options"><summary aria-label={`Audio settings, voice ${voiceState}`}>{voiceState === 'idle' ? 'Audio' : voiceState} <span aria-hidden="true">⌄</span></summary>
+        <details className="audio-options"
+          onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false;}}
+          onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}
+          onToggle={e=>{if(e.currentTarget.open)setSuggest(false);}}><summary title="Audio settings" aria-label={`Audio settings, voice ${voiceState}`}><Icon name="sound" size={18}/>{voiceState!=='idle'&&<span>{voiceState}</span>}</summary>
           <div className="composer-audio-cluster tabular">
           <span
             className={`voice-state-pill state-${voiceState}`}
@@ -226,7 +232,7 @@ export function QuestionComposerBar({
       </div>
 
       {/* Starter Curiosity Pills + Recognized Transcript / Error Feedback */}
-      <div className="composer-Prompts-row">
+      <div className="composer-Prompts-row" hidden={!suggest || !!questionDraft}>
         <span className="curiosity-prefix">Try asking:</span>
         <div className="curiosity-scroll">
           {STARTER_CURIOSITY_PROMPTS.slice(0, 5).map((prompt, index) => (
@@ -235,11 +241,10 @@ export function QuestionComposerBar({
               type="button"
               title={prompt}
               aria-label={prompt}
+              onMouseDown={(e) => e.preventDefault()}
               className="curiosity-pill"
               disabled={tutorLoading}
-              onClick={() =>
-                onSendQuestion(prompt, feed.length > 0 ? 'followup_question' : 'user_question')
-              }
+              onClick={() => {setSuggest(false);onSendQuestion(prompt, feed.length > 0 ? 'followup_question' : 'user_question');}}
             >
               {['30° vs 60° launches', 'Acceleration at the apex', 'Drop two spheres', 'Halve gravity', 'Launch on the Moon'][index]}
             </button>

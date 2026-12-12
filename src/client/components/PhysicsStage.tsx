@@ -1,3 +1,5 @@
+import { Icon } from './LabIcons';
+import { GRAVITY_PRESETS } from '../state/presets';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ExperimentTrajectoryData,
@@ -21,6 +23,7 @@ import {
 
 export interface PhysicsStageProps {
   readonly title: string;
+  readonly scenario?: string;
   readonly measurements: SimulationMeasurements;
   readonly trajectory: ExperimentTrajectoryData;
   readonly originalTrajectory?: ExperimentTrajectoryData;
@@ -117,6 +120,7 @@ function renderArrowMarker(
 
 export function PhysicsStage({
   title,
+  scenario,
   measurements,
   trajectory,
   originalTrajectory,
@@ -152,6 +156,7 @@ export function PhysicsStage({
 
   const plotContainer = useRef<HTMLDivElement>(null);
   const [plotWidth, setPlotWidth] = useState(860);
+  const [plotLimit, setPlotLimit] = useState(476);
   useEffect(() => {
     const container = plotContainer.current;
     if (!container) return;
@@ -159,7 +164,13 @@ export function PhysicsStage({
       if (entry && entry.contentRect.width > 0) setPlotWidth(Math.round(entry.contentRect.width));
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    const fitHeight = () => setPlotLimit(Math.min(476, Math.max(310, window.innerHeight - 453)));
+    fitHeight();
+    window.addEventListener('resize', fitHeight);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fitHeight);
+    };
   }, []);
 
   const viewport = useMemo(() => {
@@ -172,8 +183,8 @@ export function PhysicsStage({
       minY: Math.min(current.minY, original.minY),
       maxY: Math.max(current.maxY, original.maxY),
     } : current;
-    return createWorldViewport(bounds, plotWidth, Math.max(300, Math.min(490, plotWidth * 0.56)), zoomFactor);
-  }, [trajectory, originalTrajectory, plotWidth, zoomFactor]);
+    return createWorldViewport(bounds, plotWidth, Math.max(258, Math.min(plotLimit, plotWidth * 0.435)), zoomFactor);
+  }, [trajectory, originalTrajectory, plotWidth, plotLimit, zoomFactor]);
 
   const vectorScales = useMemo(
     () => computeDistinctVectorScales(measurements),
@@ -352,17 +363,22 @@ export function PhysicsStage({
   const criticalAngle = ramp ? Math.atan(ramp.params.staticFrictionCoeff) * 180 / Math.PI : 0;
   const releaseAngle = 5 * (Math.floor((criticalAngle + 1e-9) / 5) + 1);
   const clipId = 'stage-world-clip';
+  const planet=GRAVITY_PRESETS.find(item=>Math.abs(item.valueMpS2-measurements.gravityMpS2)<0.01);
+  const singleArc=measurements.familyId==='projectile_motion' && measurements.objects.length===1 &&
+    !originalTrajectory && !hasVectors && !showFbdInset && visualization.showTrajectoryTrail;
+  const angle=focusedSummary?.launchAngleDeg ?? 0;
+  const radians=angle*Math.PI/180;
 
   return (
     <div className={`stage-card motion-scene ${hasVectors || showFbdInset ? 'with-instruments' : 'path-only'}`}>
       {/* Stage Top Status Bar + Zoom Controls */}
       <div className="stage-header-bar">
         <div className="stage-title-cluster">
-          <h2 className="stage-scenario-title">{title}</h2>
+          <h2 className="stage-scenario-title" title={scenario}>{title}</h2>
           <div className="stage-meta-pills tabular">
-            <span className="meta-pill">g = {measurements.gravityMpS2.toFixed(2)} m/s²</span>
+            <span className="meta-pill">{planet?planet.label+' · ':''}g = {measurements.gravityMpS2.toFixed(2)} m/s²</span>
             <span className="meta-pill">
-              {ramp ? `${ramp.params.inclineAngleDeg}° · released from rest` : measurements.dragRegime === 'vacuum' ? 'Vacuum (F_d = 0)' : 'Quadratic Air Drag'}
+              {ramp ? `${ramp.params.inclineAngleDeg}° · released from rest` : measurements.dragRegime === 'vacuum' ? 'Vacuum' : 'Quadratic air drag'}
             </span>
           </div>
         </div>
@@ -370,7 +386,7 @@ export function PhysicsStage({
         <div className="stage-right-cluster tabular">
           {focusedPhase && focusedObject && (
             <span className={focusedPhase.className} title="Active physical motion phase">
-              {ramp ? rampPhase : clampedTime === 0 && totalDuration > 0 ? 'Ready to play' : focusedPhase.label}
+              {ramp ? rampPhase : clampedTime === 0 && totalDuration > 0 ? 'Ready' : focusedPhase.label}
             </span>
           )}
           {!ramp && focusedObject?.motionPhase === 'landed_stopped' && focusedSummary && (
@@ -401,7 +417,7 @@ export function PhysicsStage({
               onClick={() => setZoomFactor(1)}
               title="Reset to 1:1 auto-fit framing"
             >
-              {Math.abs(zoomFactor - 1) < 0.02 ? '1:1 Fit' : `${zoomFactor.toFixed(1)}×`}
+              {Math.abs(zoomFactor - 1) < 0.02 ? 'Fit' : `${zoomFactor.toFixed(1)}×`}
             </button>
             <button
               type="button"
@@ -431,7 +447,7 @@ export function PhysicsStage({
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M3 13 13 3m-6 0h6v6"/></svg>
           Vectors
         </button>
-      <details className="overlay-settings"><summary>Layers</summary>
+      <details className="overlay-settings"><summary><Icon name="layers" size={16}/>Layers</summary>
       <div className="vector-toolbar">
         <div className="vector-toggles" role="group" aria-label="Visualization Overlays">
           <button
@@ -547,6 +563,14 @@ export function PhysicsStage({
           aria-label={`2D Scientific Simulation Stage for ${title}`}
         >
           <defs>
+            <linearGradient id="flight-fill" x1="0" x2="0" y1="0" y2="1">
+              <stop stopColor="#559bff" stopOpacity=".17"/>
+              <stop offset="1" stopColor="#559bff" stopOpacity=".012"/>
+            </linearGradient>
+            <radialGradient id="flight-halo">
+              <stop stopColor="#60a5ff" stopOpacity=".44"/>
+              <stop offset="1" stopColor="#60a5ff" stopOpacity="0"/>
+            </radialGradient>
             {Object.entries(OBJECT_COLOR_PALETTE).map(([token, palette]) => (
               <radialGradient key={token} id={`sphere-${token}`} cx="32%" cy="26%" r="82%">
                 <stop offset="0%" stopColor="#edf4ff" />
@@ -659,7 +683,7 @@ export function PhysicsStage({
               )}
               textAnchor="end"
               fill="#9AA6B8"
-              fontSize="9.8"
+              fontSize="11.5"
               fontFamily="var(--font-mono)"
             >
               Ground · {measurements.groundHeightM.toFixed(1)} m
@@ -688,13 +712,15 @@ export function PhysicsStage({
               const palette = OBJECT_COLOR_PALETTE[path.colorToken];
               return (
                 <g key={`trail-${path.objectId}`}>
+                  {singleArc && rampTop && focusedSummary && Math.abs(focusedSummary.horizontalRangeM)>.5 &&
+                    <polygon fill="url(#flight-fill)" points={path.fullPoints+' '+rampTop.u+','+viewport.groundScreenV}/>}
                   <polyline
                     points={path.fullPoints}
                     fill="none"
-                    stroke={palette.trail}
-                    strokeOpacity="0.85"
-                    strokeWidth="2"
-                    strokeDasharray="1 5"
+                    stroke={path.colorToken==='primary'?'#78b6ff':palette.trail}
+                    strokeOpacity="0.95"
+                    strokeWidth="2.25"
+                    strokeDasharray="5 6"
                     strokeLinecap="round"
                   />
                   <polyline
@@ -718,6 +744,12 @@ export function PhysicsStage({
               </circle>;
             })}
 
+            {singleArc && rampTop && angle>14 && angle<=90 && plotWidth>530 && focusedSummary && focusedSummary.horizontalRangeM*viewport.pxPerMeter>250 &&
+              <g transform={`translate(${rampTop.u} ${rampTop.v})`}>
+                <path d={`M44 0 A44 44 0 0 0 ${44*Math.cos(radians)} ${-44*Math.sin(radians)}`} stroke="#91bfff" strokeWidth="1.5" fill="none"/>
+                <path d={`M0 0L${77*Math.cos(radians)} ${-77*Math.sin(radians)}M0 0H82`} stroke="#7db4ff" strokeOpacity=".68" fill="none"/>
+                <text x={61*Math.cos(radians/2)} y={-61*Math.sin(radians/2)+4} fill="#add2ff" textAnchor="middle" fontSize="12">{Number(angle.toFixed(1))}°</text>
+              </g>}
             {/* Apex & Ground Impact / Range Markers per Object */}
             {!ramp && measurements.objectSummaries.map((summary, idx) => {
               const objState = measurements.objects.find((o) => o.objectId === summary.objectId);
@@ -753,13 +785,14 @@ export function PhysicsStage({
                 <g key={`markers-${summary.objectId}`}>
                   {showApex && (
                     <g transform={`translate(${apexScreen.u}, ${apexScreen.v})`}>
-                      <circle r="3.4" fill="#0A111C" stroke={palette.stroke} strokeWidth="1.5" />
+                      {singleArc && <line x1="0" x2="0" y1="8" y2={viewport.groundScreenV-apexScreen.v} stroke="#8cbfff" opacity=".46" strokeDasharray="3 5"/>}
+                      <circle r="4" fill="#0A111C" stroke={palette.stroke} strokeWidth="1.5" />
                       <text
                         x="0"
-                        y={-8 - idx * 13}
+                        y={-14 - idx * 14}
                         textAnchor="middle"
                         fill={palette.stroke}
-                        fontSize="9.8"
+                        fontSize="11.5"
                         fontFamily="var(--font-mono)"
                       >
                         Peak · {summary.maxHeightM.toFixed(2)} m
@@ -791,7 +824,7 @@ export function PhysicsStage({
                         y={14 + idx * 12}
                         textAnchor={impactScreen.u > viewport.svgWidth - 110 ? 'end' : impactScreen.u < 100 ? 'start' : 'middle'}
                         fill="#CBD5E1"
-                        fontSize="9.8"
+                        fontSize="11.5"
                         fontFamily="var(--font-mono)"
                       >
                         {hasVectors ? `Δx=${summary.horizontalRangeM.toFixed(2)} m (${summary.impactTimeSec.toFixed(2)} s)` : 'Landing'}
@@ -807,6 +840,10 @@ export function PhysicsStage({
               const palette = OBJECT_COLOR_PALETTE[obj.colorToken];
               const screenPos = viewport.worldToScreen(obj.positionM.x, obj.positionM.y);
               const isSelected = obj.objectId === (focusedObject?.objectId ?? selectedObjectId);
+              const atLaunch = singleArc && clampedTime === 0;
+              const labelLeft = atLaunch ? screenPos.u - viewport.padLeft > 80 :
+                screenPos.u > viewport.svgWidth * 0.72 || (measurements.familyId === 'comparative_free_fall' && idx % 2 === 0);
+              const launchLabelX = labelLeft ? -10 : Math.max(0, viewport.padLeft + 36 - screenPos.u);
               const pixelRadius = Math.max(
                 7,
                 Math.min(15, obj.radiusM * viewport.pxPerMeter * 0.85 + 6.5),
@@ -819,6 +856,7 @@ export function PhysicsStage({
                   style={{ cursor: 'pointer' }}
                   onClick={() => onSelectObject(obj.objectId)}
                 >
+                  {singleArc && <circle r="34" fill="url(#flight-halo)"/>}
                   {!ramp && isSelected && (
                     <circle
                       r={pixelRadius + 4.5}
@@ -839,12 +877,12 @@ export function PhysicsStage({
                   />}
 
                   <text
-                    x={screenPos.u > viewport.svgWidth * 0.72 || (measurements.familyId === 'comparative_free_fall' && idx % 2 === 0) ? -pixelRadius - 7 : pixelRadius + 7}
-                    textAnchor={screenPos.u > viewport.svgWidth * 0.72 || (measurements.familyId === 'comparative_free_fall' && idx % 2 === 0) ? 'end' : 'start'}
-                    y={-pixelRadius - 3 - (idx % 2) * 11}
+                    x={atLaunch ? launchLabelX : (labelLeft ? -1 : 1) * (pixelRadius + 7)}
+                    textAnchor={labelLeft ? 'end' : atLaunch ? 'middle' : 'start'}
+                    y={atLaunch ? (labelLeft ? -20 : plotWidth < 320 ? -62 : -40) : -pixelRadius - 3 - (idx % 2) * 11}
                     fill="#F4F7FB"
-                    fontSize="10.5"
-                    fontWeight="600"
+                    fontSize="12"
+                    fontWeight="500"
                   >
                     {obj.label}{hasVectors ? ` (${obj.massKg} kg)` : ''}
                   </text>
@@ -916,7 +954,7 @@ export function PhysicsStage({
                   x={lbl.x + 5}
                   y={lbl.y + 11.5}
                   fill={lbl.colorHex}
-                  fontSize="9.8"
+                  fontSize="11.5"
                   fontFamily="var(--font-mono)"
                   fontWeight="500"
                 >
@@ -1187,9 +1225,9 @@ export function PhysicsStage({
       {!ramp && focusedSummary && originalTrajectory && <FlightComparison current={focusedSummary} original={originalSummary} changes={comparisonChanges}
         isFreeFall={measurements.familyId === 'comparative_free_fall'} onSetOriginal={onSetOriginal} />}
       {!ramp && focusedSummary && (!originalTrajectory || !originalSummary) && <dl className="stage-measures" aria-label={`Flight summary for ${focusedSummary.label}`}>
-        <div><dt>Flight time</dt><dd>{focusedSummary.impactTimeSec.toFixed(2)} <small>s</small></dd></div>
-        <div><dt title="Maximum height above ground">Peak height</dt><dd>{focusedSummary.maxElevationAboveGroundM.toFixed(2)} <small>m</small></dd></div>
-        <div><dt>Range</dt><dd>{focusedSummary.horizontalRangeM.toFixed(2)} <small>m</small></dd></div>
+        <div><dt><Icon name="timer" size={16}/>Flight time</dt><dd>{focusedSummary.impactTimeSec.toFixed(2)} <small>s</small></dd></div>
+        <div><dt title="Maximum height above ground"><Icon name="height" size={16}/>Peak height</dt><dd>{focusedSummary.maxElevationAboveGroundM.toFixed(2)} <small>m</small></dd></div>
+        <div><dt><Icon name="distance" size={16}/>Range</dt><dd>{focusedSummary.horizontalRangeM.toFixed(2)} <small>m</small></dd></div>
       </dl>}
 
       {!ramp && !originalTrajectory && <p className="comparison-hint">Change a parameter to compare the original motion with your new run.</p>}
@@ -1216,7 +1254,7 @@ export function PhysicsStage({
             onClick={onRestart}
             title="Reset simulation clock to t = 0 s"
           >
-            Reset
+            <Icon name="reset"/><span className="sr-only">Reset</span>
           </button>
           <button
             type="button"
@@ -1225,7 +1263,7 @@ export function PhysicsStage({
             onClick={() => onStepTime(-0.05)}
             title="Step backward 0.05 s"
           >
-            −0.05s
+            <Icon name="back" size={16}/><span className="sr-only">Back 0.05 s</span>
           </button>
           <button
             type="button"
@@ -1234,7 +1272,7 @@ export function PhysicsStage({
             onClick={() => onStepTime(0.05)}
             title="Step forward 0.05 s"
           >
-            +0.05s
+            <Icon name="step" size={16}/><span className="sr-only">Forward 0.05 s</span>
           </button>
         </div>
 
@@ -1246,7 +1284,7 @@ export function PhysicsStage({
           <input
             id="timeline-scrubber"
             type="range"
-            className="timeline-slider"
+            className="timeline-slider" style={{backgroundSize:(totalDuration?100*clampedTime/totalDuration:0)+'% 4px'}}
             min={0}
             max={totalDuration > 0 ? totalDuration : 1}
             step={0.01}
@@ -1256,21 +1294,10 @@ export function PhysicsStage({
           />
         </div>
 
-        <div className="speed-selector tabular" role="group" aria-label="Playback Speed">
-          <span className="speed-label">Speed</span>
-          {PLAYBACK_RATES.map((rate) => (
-            <button
-              key={rate}
-              type="button"
-              className={`rate-btn ${
-                Math.abs(visualization.playbackRate - rate) < 1e-3 ? 'active' : ''
-              }`}
-              onClick={() => onPatchVisualization({ playbackRate: rate })}
-            >
-              {rate}×
-            </button>
-          ))}
-        </div>
+        <select className="lab-rate" value={visualization.playbackRate} aria-label="Playback speed"
+          onChange={e=>onPatchVisualization({playbackRate:+e.target.value})}>
+          {[...new Set([...PLAYBACK_RATES,visualization.playbackRate])].sort((a,b)=>a-b).map(rate=><option key={rate} value={rate}>{rate}×</option>)}
+        </select>
       </div>
     </div>
   );

@@ -8,7 +8,17 @@ import { Modern } from './scenes/Modern';
 import { MathScene } from './scenes/MathScene';
 import type { Props } from './scenes/Drawing';
 
-function Scene(props: Props) {
+export function LabShade() {
+  return (
+    <radialGradient id="lab-shade" cx=".34" cy=".26" r=".72">
+      <stop stopColor="white" stopOpacity=".8" />
+      <stop offset=".46" stopColor="white" stopOpacity="0" />
+      <stop offset="1" stopColor="#001424" stopOpacity=".56" />
+    </radialGradient>
+  );
+}
+
+export function Scene(props: Props) {
   switch (props.m.topic) {
     case 'Waves & sound':
       return props.m.name === 'Resonance' ? <Mechanics {...props} /> : <Waves {...props} />;
@@ -78,11 +88,7 @@ export function SimulationStage({
         <pattern id="sim-grid" width="33" height="34" patternUnits="userSpaceOnUse">
           <path d="M33 0H0V34" fill="none" stroke="#accbf5" opacity=".14" strokeWidth="1" />
         </pattern>
-        <radialGradient id="lab-shade" cx=".34" cy=".26" r=".72">
-          <stop stopColor="white" stopOpacity=".8" />
-          <stop offset=".46" stopColor="white" stopOpacity="0" />
-          <stop offset="1" stopColor="#001424" stopOpacity=".56" />
-        </radialGradient>
+        <LabShade />
       </defs>
       {layers.Grid && <rect width="660" height="340" fill="url(#sim-grid)" />}
       {original && layers.Original && (

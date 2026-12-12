@@ -1,12 +1,29 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { SimulationLibrary } from '../../src/client/components/SimulationLibrary';
 import { SimulationStage } from '../../src/client/components/SimulationStage';
 import { curveFromHash, findSimulation } from '../../src/client/state/simulationLinks';
 import { curves } from '../../src/shared/physics/curves.js';
 import { defaults, frame, timelines } from '../../src/shared/physics/labMotion.js';
 
 describe('Interactive lab scenes', () => {
+  it('previews every experiment in the searchable gallery', () => {
+    const html = renderToStaticMarkup(createElement(SimulationLibrary, {}));
+    expect(html).toContain('Search simulations');
+    expect(html).toContain('Filter by topic');
+    expect(html.match(/viewBox="0 0 660 340"/g)).toHaveLength(curves.length);
+    expect(html).not.toMatch(/NaN|Infinity|undefined/);
+  });
+
+  it('opens a shared experiment directly at the saved time', () => {
+    const initial = { index: 0, x: 1, p: 2, t: 1, q: 11 };
+    const html = renderToStaticMarkup(createElement(SimulationLibrary, { initial }));
+    expect(html).not.toContain('catalog-grid');
+    expect(html).toContain('Pendulum simulation');
+    expect(html).toContain('t = 1.00 s');
+  });
+
   it('preserves existing links, validates new controls and rejects invalid selections', () => {
     expect(curveFromHash('#curve=0,1,2')).toEqual({ index: 0, x: 1, p: 2 });
     expect(curveFromHash('#curve=0,1,2,1,11')).toEqual({ index: 0, x: 1, p: 2, t: 1, q: 11 });

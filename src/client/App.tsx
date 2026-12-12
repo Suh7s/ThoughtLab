@@ -1,3 +1,4 @@
+import { Icon } from './components/LabIcons';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   COORDINATE_CONVENTION,
@@ -32,7 +33,7 @@ import {
 } from './state/labReducer';
 import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
 
-import { Discovery, entry, curveFromHash, tools, type Tool, type Entry } from './components/Discovery';
+import { Discovery, entry, curveFromHash, type Tool, type Entry } from './components/Discovery';
 import { parseRun, levels, VERSION, describe, csv, download, series, type Level, type Run } from './state/discovery';
 import { findSimulation } from './state/simulationLinks';
 import { localTurn } from './state/localGuide';
@@ -91,7 +92,31 @@ export function App() {
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [lastModality, setLastModality] = useState<'text' | 'voice'>('text');
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [analysisOpen,setAnalysisOpen]=useState(false);
+  const menu=useRef<HTMLDetailsElement>(null);
+  const guide=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    function outside(e:Event){
+      if(menu.current && !menu.current.contains(e.target as Node))menu.current.open=false;
+    }
+    function escape(e:KeyboardEvent){
+      if(e.key==='Escape' && menu.current?.open){menu.current.open=false;menu.current.querySelector('summary')?.focus();}
+    }
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    document.addEventListener('keydown',escape);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('focusin',outside);
+      document.removeEventListener('keydown',escape);
+    };
+  },[]);
   const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>('stage');
+  useEffect(()=>{
+    if(mobileTab==='tutor' && window.innerWidth<1100){
+      guide.current?.scrollIntoView({block:'nearest'});
+    }
+  },[mobileTab]);
   const speechPlayer = useSpeechPlayer();
   const local = staticEdition || capabilities?.geminiConfigured === false || healthOk===false;
   const preferences=useRef({mode,language,local});
@@ -503,6 +528,7 @@ export function App() {
       }
       cancelInFlightTutorRequest();
       setLastModality('voice');
+      setMobileTab('tutor');
 
       const cur = stateRef.current;
       const requestId = createRequestId('voice');
@@ -632,6 +658,8 @@ export function App() {
     setMobileTab('stage');setLibraryOpen(false);
   }
   function openTool(next:Tool){
+    if(menu.current?.open){menu.current.open=false;menu.current.querySelector('summary')?.focus();}
+    if(next==='More labs')setLibraryStart(undefined);
     if(commitDebounceRef.current!==null){
       window.clearTimeout(commitDebounceRef.current);
       commitDebounceRef.current=null;
@@ -645,7 +673,7 @@ export function App() {
   const activeCapability = experiments.find((e) => e.id === state.activeConfig.familyId);
 
   return (
-    <div className="workstation-shell" data-level={mode}>
+    <div className="workstation-shell" data-level={mode} data-guide={mobileTab==='tutor'}>
       {tool && <Discovery key={tool} tool={tool} open={openTool} close={()=>setTool(null)} run={run} trajectory={trajectory}
         load={loadRun} notes={notes} history={log} save={save} forget={()=>updateNotes([])}
         language={language} setLanguage={setLanguage} online={!local} initialCurve={libraryStart}
@@ -665,46 +693,78 @@ export function App() {
             }}>{Object.keys(levels).map(l=><option key={l}>{l}</option>)}</select>
           </div>
 
-          <div className="family-switcher" role="tablist" aria-label="Experiment Family">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={state.activeConfig.familyId === 'projectile_motion'}
-              className={`family-tab ${
-                state.activeConfig.familyId === 'projectile_motion' ? 'active' : ''
-              }`}
-              onClick={() => handleSwitchFamily('projectile_motion')}
-            >
-              Projectile Motion
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={state.activeConfig.familyId === 'comparative_free_fall'}
-              className={`family-tab ${
-                state.activeConfig.familyId === 'comparative_free_fall' ? 'active' : ''
-              }`}
-              onClick={() => handleSwitchFamily('comparative_free_fall')}
-            >
-              Comparative Free Fall
-            </button>
-            <button type="button" role="tab" aria-selected={state.activeConfig.familyId === 'inclined_plane'}
-              className={`family-tab ${state.activeConfig.familyId === 'inclined_plane' ? 'active' : ''}`}
-              onClick={() => handleSwitchFamily('inclined_plane')}>Friction ramp</button>
+          <div className="family-switcher">
+            <div className="core-labs" role="tablist" aria-label="Experiment Family">
+              {([
+                ['projectile_motion','projectile','Projectile Motion','Projectile'],
+                ['comparative_free_fall','drop','Comparative Free Fall','Free fall'],
+                ['inclined_plane','ramp','Friction ramp','Friction ramp'],
+              ] as const).map(([id,icon,label,short])=><button key={id} type="button" role="tab" aria-label={label}
+                className={'family-tab'+(state.activeConfig.familyId===id?' active':'')}
+                aria-selected={state.activeConfig.familyId===id} onClick={()=>handleSwitchFamily(id)}>
+                <Icon name={icon}/>{short}
+              </button>)}
+            </div>
+            <button className="all-labs" onClick={()=>openTool('More labs')}><Icon name="library" size={16}/>More labs</button>
           </div>
-
           <div className="header-tools">
-            <span className="lab-status" title={`Engine: ${healthOk ? 'online' : 'local'} · Gemini: ${capabilities?.configuredModel ?? 'checking'} · +x right, +y up · ${COORDINATE_CONVENTION.unitSystem}`}>
-              <i className={`dot ${capabilities?.geminiConfigured ? 'dot-ok' : 'dot-warn'}`} />
-              {capabilities?.geminiConfigured ? 'Tutor online' : !local && healthOk === null ? 'Connecting' : 'Local lab'}
-            </span>
-            <button className="library-trigger" aria-expanded={libraryOpen} aria-controls="experiment-library" onClick={() => setLibraryOpen(!libraryOpen)}>
-              <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="4" height="14" rx="1"/><path d="M9 3v14m3-14 4 14"/></svg>
-              Presets <span aria-hidden="true">{libraryOpen ? '−' : '+'}</span>
-            </button>
+            <button aria-label="Notebook" title="Notebook" onClick={()=>openTool('Notebook')}><Icon name="notebook"/><span>Notebook</span></button>
+            <button aria-label="Share" title="Share experiment" onClick={()=>openTool('Share')}><Icon name="share"/><span>Share</span></button>
+            <details className="work-menu" ref={menu}>
+              <summary aria-label="Lab tools" title="Lab tools"><Icon name="more" size={20}/></summary>
+              <div className="work-menu-list">
+                <button onClick={()=>openTool('Research')}><Icon name="plot"/>Research</button>
+                <button onClick={()=>openTool('Measure')}><Icon name="measure"/>Measure</button>
+                <button onClick={()=>openTool('Tutor settings')}><Icon name="guide"/>Tutor settings</button>
+                <span className="lab-status" title={COORDINATE_CONVENTION.unitSystem}>
+                  <i className={'dot '+(local?'dot-warn':'dot-ok')}/>
+                  {local?'Local lab · Gemini offline':healthOk===null?'Connecting':'Gemini online'}
+                </span>
+              </div>
+            </details>
           </div>
         </div>
+      </header>
 
+      {(task || notice || storageError) && <div className="lab-banner" role="status">
+        <div>{task && <p><strong>Shared question · </strong>{task}</p>}{notice && <p>{notice}</p>}
+        {storageError && <p>Browser storage unavailable. Export notes before leaving this page.</p>}</div>
+        <button aria-label="Dismiss notice" onClick={()=>{setNotice('');setTask('');setStorageError(false);}}>×</button>
+      </div>}
+      {mode!=='Learn' && <div className="level-intro">
+        {mode==='Explore' ? <>
+          <span>{describe(state.activeConfig,measurements,mode)}</span>
+          <button onClick={()=>openTool('Challenge')}>Make a guess →</button>
+        </> : mode==='Advanced'? <>
+          <span>{describe(state.activeConfig,measurements,mode)}</span>
+          <button onClick={()=>{setAnalysisOpen(true);requestAnimationFrame(()=>document.querySelector('.equation-list')?.scrollIntoView({block:'center'}));}}>See equations ↓</button>
+        </> : <>
+          <span>{describe(state.activeConfig,measurements,mode)}</span>
+          <button onClick={()=>openTool('Research')}>Sweep inputs</button>
+          <button onClick={()=>download('trajectory.csv',csv(series(trajectory)),'text/csv')}>Export CSV</button>
+        </>}
+      </div>}
+      <div className="question-strip">
+      <QuestionComposerBar local={local}
+        feed={state.feed}
+        tutorLoading={state.tutorLoading}
+        tutorError={state.tutorError}
+        lastModality={lastModality}
+        speechPlayer={speechPlayer}
+        onSendQuestion={handleSendQuestion}
+        onSendVoiceClip={(clip) => void handleSendVoiceClip(clip)}
+        onClearError={() => dispatch({ type: 'CLEAR_TUTOR_ERROR' })}
+        onCacheSpeech={(entryId, speechAudio) =>
+          dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio })
+        }
+      />
+
+        <nav className="quick-actions" aria-label="Lab shortcuts">
+          <button aria-label="Presets" title="Presets" aria-expanded={libraryOpen} aria-controls="experiment-library" onClick={()=>setLibraryOpen(!libraryOpen)}><Icon name="presets" size={16}/><span>Presets</span></button>
+          <button aria-label="Challenge" title="Challenge" onClick={()=>openTool('Challenge')}><Icon name="challenge"/><span>Challenge</span></button>
+          <button aria-label="Lab guide" title="Lab guide" aria-pressed={mobileTab==='tutor'} onClick={()=>setMobileTab(mobileTab==='tutor'?'stage':'tutor')}><Icon name="guide"/><span>Lab guide</span>{state.tutorLoading&&<i className="pulse-dot"/>}</button>
+        </nav>
+      </div>
         {/* Discovery Scenario Presets Strip */}
         <div className="presets-bar" id="experiment-library" hidden={!libraryOpen} aria-label="Quick Discovery Scenarios">
           <span className="presets-label">Presets:</span>
@@ -726,72 +786,9 @@ export function App() {
             })}
           </div>
         </div>
-      </header>
-
-      {/* 2. Prominent Natural-Language Question Composer Bar */}
-      <nav className="discovery-tools" aria-label="Discovery tools">
-        {tools.map(t=><button key={t} onClick={()=>openTool(t)}>{t}</button>)}
-      </nav>
-      {(task || notice || storageError) && <div className="lab-banner" role="status">
-        <div>{task && <p><strong>Shared question · </strong>{task}</p>}{notice && <p>{notice}</p>}
-        {storageError && <p>Browser storage unavailable. Export notes before leaving this page.</p>}</div>
-        <button aria-label="Dismiss notice" onClick={()=>{setNotice('');setTask('');setStorageError(false);}}>×</button>
-      </div>}
-      {mode!=='Learn' && <div className="level-intro">
-        {mode==='Explore' ? <>
-          <span>{describe(state.activeConfig,measurements,mode)}</span>
-          <button onClick={()=>openTool('Challenge')}>Make a guess →</button>
-        </> : mode==='Advanced'? <>
-          <span>{describe(state.activeConfig,measurements,mode)}</span>
-          <button onClick={()=>{setMobileTab('analysis');requestAnimationFrame(()=>document.querySelector('.equation-list')?.scrollIntoView({block:'center'}));}}>See equations ↓</button>
-        </> : <>
-          <span>{describe(state.activeConfig,measurements,mode)}</span>
-          <button onClick={()=>openTool('Research')}>Sweep inputs</button>
-          <button onClick={()=>download('trajectory.csv',csv(series(trajectory)),'text/csv')}>Export CSV</button>
-        </>}
-      </div>}
-      <QuestionComposerBar local={local}
-        feed={state.feed}
-        tutorLoading={state.tutorLoading}
-        tutorError={state.tutorError}
-        lastModality={lastModality}
-        speechPlayer={speechPlayer}
-        onSendQuestion={handleSendQuestion}
-        onSendVoiceClip={(clip) => void handleSendVoiceClip(clip)}
-        onClearError={() => dispatch({ type: 'CLEAR_TUTOR_ERROR' })}
-        onCacheSpeech={(entryId, speechAudio) =>
-          dispatch({ type: 'CACHE_ENTRY_SPEECH', entryId, speechAudio })
-        }
-      />
-
-      {/* Mobile / Tablet Workspace View Switcher (visible <= 1024px) */}
-      <nav className="mobile-workspace-tabs" aria-label="Mobile Workspace Sections">
-        {(
-          [
-            { id: 'stage', label: 'Stage' },
-            { id: 'parameters', label: 'Parameters' },
-            { id: 'tutor', label: `Tutor${state.feed.length > 0 ? ` (${state.feed.length})` : ''}` },
-            { id: 'analysis', label: 'Analysis' },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`mobile-tab-btn ${mobileTab === tab.id ? 'active' : ''}`}
-            onClick={() => setMobileTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-
-      {/* 3. Main 3-Column Scientific Workbench + Bottom Analysis Region */}
       <main className="workstation-body">
         <div className="workbench-three-col">
-          {/* Left Column (~252px): Precision Parameter Controls */}
-          <div
-            className={`col-parameters ${mobileTab === 'parameters' ? 'mob-active' : 'mob-hidden'}`}
-          >
+          <div className="col-parameters">
             <ParameterControls simple={mode==='Explore'}
               config={state.activeConfig}
               selectedObjectId={state.selectedObjectId}
@@ -804,9 +801,10 @@ export function App() {
           </div>
 
           {/* Center Dominant Column: Interactive Scientific Simulation Canvas */}
-          <div className={`col-stage ${mobileTab === 'stage' ? 'mob-active' : 'mob-hidden'}`}>
+          <div className="col-stage">
             <PhysicsStage
-              title={state.activeConfig.title}
+              title={({projectile_motion:'Projectile motion',comparative_free_fall:'Free fall',inclined_plane:'Friction ramp'})[state.activeConfig.familyId]}
+              scenario={state.activeConfig.title}
               measurements={measurements}
               trajectory={trajectory}
               originalTrajectory={originalTrajectory}
@@ -843,7 +841,8 @@ export function App() {
           </div>
 
           {/* Right Column (~332px): Grounded Contextual Gemini Tutor */}
-          <div className={`col-tutor ${mobileTab === 'tutor' ? 'mob-active' : 'mob-hidden'}`}>
+          <div ref={guide} className="col-tutor" hidden={mobileTab!=='tutor'}>
+            <button className="hide-guide" onClick={()=>setMobileTab('stage')} aria-label="Close lab guide"><Icon name="close"/></button>
             <TutorDock mode={mode}
               activeConfig={state.activeConfig}
               experimentRevision={state.experimentRevision}
@@ -866,7 +865,12 @@ export function App() {
         </div>
 
         {/* 4. Bottom Scientific Analysis Region (Measurements + Deltas, Equations, Plots) */}
-        <div className={`region-analysis ${mobileTab === 'analysis' ? 'mob-active' : 'mob-hidden'}`}>
+        <div className="analysis-actions">
+          <button aria-expanded={analysisOpen} aria-controls="science-detail" onClick={()=>setAnalysisOpen(!analysisOpen)}><Icon name="plot"/>Measurements, equations &amp; graphs <Icon name="down" size={16}/></button>
+          <button onClick={()=>openTool('Measure')}><Icon name="measure"/>Measure</button>
+          <button onClick={()=>openTool('Research')}><Icon name="plot"/>Research</button>
+        </div>
+        <div id="science-detail" className="region-analysis" hidden={!analysisOpen}>
           <TelemetryAndPlots
             reveal={(patch)=>{
               dispatch({type:'PATCH_VISUALIZATION',patch});

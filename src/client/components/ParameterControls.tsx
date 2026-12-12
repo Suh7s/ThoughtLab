@@ -1,3 +1,4 @@
+import { Icon, Planet } from './LabIcons';
 import { useEffect, useRef, useState } from 'react';
 import type {
   DragRegime,
@@ -126,6 +127,7 @@ function NumericSliderField({
         id={`${id}-range`}
         type="range"
         className="param-range-slider"
+        style={{backgroundSize:Math.min(100, Math.max(0,100*(value-sliderMin)/(sliderMax-sliderMin||1)))+'% 4px'}}
         aria-label={`${label} slider`}
         min={sliderMin}
         max={sliderMax}
@@ -197,6 +199,7 @@ export function ParameterControls({
   onScheduleCommit,
 }: ParameterControlsProps) {
   const [allControls,setAllControls] = useState(false);
+  const [advanced,setAdvanced]=useState(false);
   const easy=simple && !allControls;
   const toggle=simple && <button className="more-controls" onClick={()=>setAllControls(!allControls)}>{easy?'Show all controls':'Fewer controls'}</button>;
   if (config.familyId === 'inclined_plane') {
@@ -358,7 +361,7 @@ export function ParameterControls({
   };
 
   return (
-    <div className={easy?'controls-stack easy':'controls-stack'}>
+    <div className={easy?'controls-stack easy':'controls-stack'} data-advanced={simple ? allControls : advanced}>
       {toggle}
       <details className="panel-card parameter-section" open>
         <summary className="panel-card-header">
@@ -467,7 +470,7 @@ export function ParameterControls({
                   <>
                     <NumericSliderField
                       id="proj-speed"
-                      label={easy?'How fast?':'Launch Speed'}
+                      label={easy?'How fast?':'Launch speed'}
                       symbol="v₀"
                       unit="m/s"
                       value={body.launchSpeedMpS}
@@ -482,7 +485,7 @@ export function ParameterControls({
                     />
                     <NumericSliderField
                       id="proj-angle"
-                      label={easy?'Aim upward':'Launch Angle'}
+                      label={easy?'Aim upward':'Launch angle'}
                       symbol="θ"
                       unit="deg"
                       value={body.launchAngleDeg}
@@ -533,7 +536,7 @@ export function ParameterControls({
 
                 <NumericSliderField
                   id="proj-y0"
-                  label={easy?'Start height':'Initial Height'}
+                  label={easy?'Start height':'Initial height'}
                   symbol="y₀"
                   unit="m"
                   value={body.y0M}
@@ -733,9 +736,10 @@ export function ParameterControls({
                 key={gp.id}
                 type="button"
                 className={`preset-mini-btn ${active ? 'active' : ''}`}
+                title={gp.label+' · '+gp.valueMpS2+' m/s²'} aria-pressed={active}
                 onClick={() => updateGravity(gp.valueMpS2, true)}
               >
-                {gp.label} ({gp.valueMpS2})
+                <Planet name={gp.id}/><span>{gp.label}</span>
               </button>
             );
           })}
@@ -815,6 +819,9 @@ export function ParameterControls({
           )}
         </div>
       </details>
+      {!simple&&<button type="button" aria-expanded={advanced} className="extra-settings" onClick={()=>setAdvanced(!advanced)}>
+        <Icon name="presets" size={15}/>Advanced settings <Icon name="down" size={15}/>
+      </button>}
     </div>
   );
 }

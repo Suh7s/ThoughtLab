@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './styles/theme.css';
 import './styles/discovery.css';
+import './styles/workspace.css';
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { curves, type Curve } from '../../shared/physics/curves.js';
 import {
   defaults,
@@ -10,7 +10,8 @@ import {
 } from '../../shared/physics/labMotion.js';
 import { csv, download } from '../state/discovery';
 import { Chart } from './Research';
-import { SimulationStage, type Layer } from './SimulationStage';
+import { Icon } from './LabIcons';
+import { LabShade, Scene, SimulationStage, type Layer } from './SimulationStage';
 import { fmt, list } from './scenes/Drawing';
 import '../styles/simulations.css';
 
@@ -61,7 +62,21 @@ function measurementLabel(name: string, fallback: string) {
   }
 }
 
+const topics = [...new Set(curves.map((m) => m.topic))];
+
+const Preview = memo(function Preview({ m }: { m: Curve }) {
+  const snapshot = frame(m, defaults(m), timelines[m.name]!.end * 0.58);
+  return (
+    <svg viewBox="0 0 660 340" aria-hidden="true">
+      <Scene {...snapshot} vectors trails />
+    </svg>
+  );
+});
+
 export function SimulationLibrary({ initial }: { initial?: Shared }) {
+  const [browse, setBrowse] = useState(!initial);
+  const [query, setQuery] = useState('');
+  const [topic, setTopic] = useState('');
   const [index, setIndex] = useState(initial?.index ?? 0);
   const m = curves[index]!;
   const [layers, setLayers] = useState<Record<Layer, boolean>>({
@@ -74,46 +89,124 @@ export function SimulationLibrary({ initial }: { initial?: Shared }) {
   const [rate, setRate] = useState(1);
   const [shared, setShared] = useState(initial);
   function choose(i: number) {
-    setShared(undefined);
-    setIndex((i + curves.length) % curves.length);
+    const next = (i + curves.length) % curves.length;
+    if (next !== index) setShared(undefined);
+    setIndex(next);
+    setBrowse(false);
+    document.querySelector('.sim-sheet')?.scrollTo(0, 0);
+  }
+  let catalog;
+  if (browse) {
+    const term = query.toLowerCase().trim();
+    const matches = curves.filter(
+      (m) =>
+        (!topic || topic === m.topic) &&
+        [m.name, m.question, m.topic].some((text) => text.toLowerCase().includes(term)),
+    );
+    catalog = (
+      <section className="catalog">
+        <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
+          <defs>
+            <LabShade />
+          </defs>
+        </svg>
+        <div className="catalog-tools">
+          <div>
+            <Icon name="search" />
+            <input
+              type="search"
+              aria-label="Search simulations"
+              placeholder="Find a lab"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <select aria-label="Filter by topic" value={topic} onChange={(e) => setTopic(e.target.value)}>
+            <option value="">All topics</option>
+            {topics.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </div>
+        <div className="catalog-grid">
+          {matches.map((m) => (
+            <button
+              key={m.name}
+              aria-label={m.name}
+              title={m.question}
+              onClick={() => choose(curves.indexOf(m))}
+            >
+              <Preview m={m} />
+              <span>{m.name}</span>
+              <small>{m.topic}</small>
+            </button>
+          ))}
+        </div>
+        {!matches.length && (
+          <div className="catalog-empty" role="status">
+            <p>No simulations match your search.</p>
+            <button
+              onClick={() => {
+                setQuery('');
+                setTopic('');
+              }}
+            >
+              Show all labs
+            </button>
+          </div>
+        )}
+      </section>
+    );
   }
   return (
     <section className="sim-library">
-      <div className="sim-selector">
-        <select
-          aria-label="Simulation experiment"
-          value={index}
-          onChange={(e) => choose(Number(e.target.value))}
-        >
-          {[...new Set(curves.map((c) => c.topic))].map((topic) => (
-            <optgroup key={topic} label={topic}>
-              {curves.map(
-                (c, i) =>
-                  c.topic === topic && (
-                    <option key={i} value={i}>
-                      {c.name}
-                    </option>
-                  ),
-              )}
-            </optgroup>
-          ))}
-        </select>
-        <button aria-label="Previous experiment" onClick={() => choose(index - 1)}>
-          ←
-        </button>
-        <button aria-label="Next experiment" onClick={() => choose(index + 1)}>
-          Next →
-        </button>
-        <span>
-          {m.topic} · {index + 1} of {curves.length}
-        </span>
-      </div>
-      <Experiment key={index} {...{ index, m, layers, setLayers, rate, setRate, shared }} />
+      {catalog ?? (
+        <div className="sim-selector">
+          <button
+            className="browse-labs"
+            aria-label="Browse labs"
+            title="Browse labs"
+            onClick={() => setBrowse(true)}
+          >
+            <Icon name="library" size={16} />
+            <span>Browse</span>
+          </button>
+          <select
+            aria-label="Simulation experiment"
+            value={index}
+            onChange={(e) => choose(Number(e.target.value))}
+          >
+            {topics.map((topic) => (
+              <optgroup key={topic} label={topic}>
+                {curves.map(
+                  (c, i) =>
+                    c.topic === topic && (
+                      <option key={i} value={i}>
+                        {c.name}
+                      </option>
+                    ),
+                )}
+              </optgroup>
+            ))}
+          </select>
+          <button aria-label="Previous experiment" onClick={() => choose(index - 1)}>
+            ←
+          </button>
+          <button aria-label="Next experiment" onClick={() => choose(index + 1)}>
+            Next →
+          </button>
+          <span>
+            {m.topic} · {index + 1} of {curves.length}
+          </span>
+        </div>
+      )}
+      <Experiment key={index} {...{ browse, index, m, layers, setLayers, rate, setRate, shared }} />
     </section>
   );
 }
 
 function Experiment({
+  browse,
   index,
   m,
   layers,
@@ -122,6 +215,7 @@ function Experiment({
   setRate,
   shared,
 }: {
+  browse: boolean;
   index: number;
   m: Curve;
   layers: Record<Layer, boolean>;
@@ -164,7 +258,7 @@ function Experiment({
           ? Math.min(1, (3 * p) / (x || 1))
           : clock.rate;
   useEffect(() => {
-    if (!play) return;
+    if (!play || browse) return;
     let previous = performance.now(),
       id = 0;
     function tick(now: number) {
@@ -175,10 +269,12 @@ function Experiment({
     }
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
-  }, [play, clock, pace, rate]);
+  }, [play, clock, pace, rate, browse]);
   useEffect(() => {
-    if (time >= clock.end) setPlay(false);
-  }, [time, clock]);
+    if (browse || time >= clock.end) setPlay(false);
+  }, [time, clock, browse]);
+  // Preserve setup, baseline and playback position while browsing.
+  if (browse) return null;
   function seek(t: number) {
     setPlay(false);
     setTime(clamp(t, 0, clock.end));
