@@ -1,0 +1,308 @@
+.lab-sheet.sim-sheet {
+  width: min(1160px, 96vw);
+  max-height: 95dvh;
+  background: #12161c;
+  scrollbar-width: thin;
+  color-scheme: dark;
+}
+.sim-sheet header {
+  background: #12161c;
+  margin-bottom: 12px;
+}
+.sim-selector,
+.sim-transport,
+.sim-layers,
+.sim-actions,
+.sim-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sim-selector {
+  margin: 0 0 15px;
+}
+.sim-selector select {
+  min-width: 215px;
+  font-weight: 550;
+}
+.sim-selector span {
+  margin-left: auto;
+  font-size: 0.84rem;
+  color: #adb9ca;
+}
+.sim-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(255px, 28%);
+  gap: clamp(14px, 2vw, 30px);
+}
+.sim-panel {
+  align-self: start;
+  border: 1px solid #ffffff21;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 37%, #132537, #0a111a 75%);
+  overflow: hidden;
+}
+.sim-stage {
+  width: 100%;
+  display: block;
+  touch-action: pan-y;
+  user-select: none;
+  cursor: ew-resize;
+  overflow: hidden;
+  outline-offset: -2px;
+}
+.sim-stage text {
+  font: 500 15px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: #0a111a;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.sim-ghost {
+  opacity: 0.24;
+  filter: grayscale(1);
+}
+.sim-ghost text,
+.sim-stage.no-labels text {
+  display: none;
+}
+.sim-help {
+  font-size: 0.8rem;
+  text-align: center;
+  margin: 10px 10px 13px;
+  color: #a3b3c7;
+}
+.sim-layers {
+  padding: 12px;
+  gap: 5px;
+}
+.sim-layers button,
+.sim-transport button,
+.sim-transport select {
+  font-size: 0.82rem;
+  padding: 6px 9px;
+  min-height: 32px;
+}
+.sim-layers button {
+  background: transparent;
+  color: #93a4b8;
+}
+.sim-layers button[aria-pressed='true'] {
+  background: #1b3046;
+  color: #c2dbff;
+  border-color: #355574;
+}
+.sim-transport {
+  background: #171f29;
+  border-block: 1px solid #ffffff12;
+  padding: 11px 15px;
+  gap: 6px;
+}
+.sim-transport .hot {
+  min-width: 79px;
+}
+.sim-time {
+  flex: 1 1 189px;
+  flex-wrap: nowrap;
+  padding-left: 7px;
+}
+.sim-time output {
+  white-space: nowrap;
+  color: #dee8f3;
+  font: 500 0.8rem var(--font-mono);
+}
+.sim-sheet .sim-time input {
+  flex: 1;
+  min-width: 60px;
+  margin: 0;
+}
+.sim-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 14px 0;
+}
+.sim-metrics div {
+  display: grid;
+  gap: 4px;
+  padding: 0 16px;
+}
+.sim-metrics div + div {
+  border-left: 1px solid #ffffff1c;
+}
+.sim-metrics output {
+  font-size: 1.25rem;
+  color: #e3ecf9;
+}
+.sim-metrics small,
+.sim-field small {
+  font-size: 0.81rem;
+  color: #a8b7c8;
+}
+.sim-settings {
+  padding: 5px 0;
+  min-width: 0;
+}
+.sim-settings h3 {
+  font:
+    normal clamp(1.23rem, 1.75vw, 1.6rem)/1.26 Georgia,
+    serif;
+}
+.sim-settings .sim-field {
+  margin-top: 16px;
+}
+.sim-settings .sim-field > span,
+.sim-field small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.sim-field output {
+  font-weight: 550;
+  font-size: 1rem;
+}
+.sim-settings .sim-field input {
+  margin: 4px 0;
+}
+.sim-settings .lab-row {
+  padding-block: 4px 13px;
+  border-bottom: 1px solid #ffffff18;
+}
+.sim-settings button {
+  padding: 8px 10px;
+}
+.sim-settings .curve-formula {
+  overflow-wrap: anywhere;
+}
+.sim-plot {
+  margin: 18px auto 0;
+  max-width: 700px;
+}
+.sim-sheet .sim-scope summary {
+  margin-bottom: 0;
+}
+@media (max-width: 860px) {
+  .sim-layout {
+    grid-template-columns: 1fr;
+  }
+  .sim-settings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 18px;
+  }
+  .sim-settings > *:not(.sim-field) {
+    grid-column: 1/-1;
+    margin-block: 0;
+  }
+  .sim-settings h3 {
+    order: 0;
+  }
+  .sim-settings .sim-field {
+    margin: 0;
+  }
+  .sim-settings .lab-row {
+    padding-bottom: 8px;
+  }
+  .sim-selector span {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .lab-sheet.sim-sheet {
+    width: 100vw;
+    max-height: 100dvh;
+    border: none;
+    border-radius: 0;
+    min-height: 100dvh;
+  }
+  .sim-sheet article {
+    padding-inline: 12px;
+  }
+  .sim-sheet header {
+    padding: 7px 0;
+    margin-bottom: 10px;
+  }
+  .sim-sheet h2 {
+    font-size: 1.05rem;
+  }
+  .sim-sheet .sim-selector select {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: 6px;
+  }
+  .sim-selector {
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .sim-selector button,
+  .sim-transport button,
+  .sim-transport select {
+    padding: 6px 8px;
+  }
+  .sim-stage text {
+    font-size: 18px;
+  }
+  .sim-layers {
+    padding: 8px;
+    gap: 3px;
+  }
+  .sim-layers button {
+    font-size: 0.74rem;
+    padding: 4px 6px;
+    min-height: 30px;
+  }
+  .sim-time {
+    flex-basis: 100%;
+    padding: 0;
+  }
+  .sim-transport {
+    padding: 8px 10px;
+    justify-content: space-between;
+  }
+  .sim-metrics {
+    padding: 11px 0;
+  }
+  .sim-metrics div {
+    padding: 0 10px;
+  }
+  .sim-metrics output {
+    font-size: 1rem;
+  }
+  .sim-metrics small {
+    font-size: 0.73rem;
+  }
+  .sim-help {
+    font-size: 0.73rem;
+    margin: 7px;
+  }
+  .sim-settings {
+    gap: 9px;
+  }
+  .sim-settings .sim-field > span {
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+  }
+  .sim-field span {
+    font-size: 0.78rem;
+  }
+  .sim-field small {
+    font-size: 0.75rem;
+  }
+  .sim-settings p {
+    font-size: 0.82rem;
+  }
+  .sim-layout {
+    gap: 8px;
+  }
+}
+.sim-plot-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}

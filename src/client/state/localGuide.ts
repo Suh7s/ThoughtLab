@@ -41,7 +41,7 @@ export function localTurn(requestId:string, message:string, ctx:TutorScientificC
     } else if(/mass cancels|mass.*double/.test(q)){
       explanation='In a vacuum the pull of gravity and the resistance to acceleration both grow with mass. The acceleration stays the same.';
     } else if(/^(show|explain|why|hint)[ ?.!]*$/.test(q))explanation=describe(current,evaluateExperimentAtTime(current,0),level);
-    else explanation='The local guide recognises a few commands. Try “Moon”, “Mars”, “half gravity”, “free fall” or “ramp 35 degrees”. Open More labs for other topics.';
+    else explanation='The local guide recognises a few commands. Try “Moon”, “Mars”, “half gravity”, “free fall” or “ramp 35 degrees”. Try “open pendulum” or pick another simulation in More labs.';
   }
   const m=evaluateExperimentAtTime(next,0);
   const previous=automatic ? ctx.previousCommittedConfig : current;

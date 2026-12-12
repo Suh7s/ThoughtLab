@@ -9,7 +9,9 @@
 
 The public edition runs in your browser without sign-in. Try the **Friction ramp** and choose **Challenge** to predict whether the block will slip. Change the learning level beside the logo to explore at your own pace.
 
-- The three animated experiments include original and current comparisons, vector layers and linked equations. **More labs** opens 25 additional interactive graphs with assumptions and units.
+- The three core experiments include original and current comparisons, vector layers and linked equations. **More labs** opens 25 additional interactive simulations. Try “open pendulum” or “run cart collision” in the question box.
+- Drag on the simulation or adjust its controls, then play, pause, step or scrub. **Set as original** saves a reference for the active session. Physical clocks have units. A percentage marks an illustrative sequence such as ray tracing.
+- **Show plot** reveals the associated parameter graph. **CSV** exports that graph, and **Run CSV** exports measurements across the playback timeline. **Copy link** shares the current inputs and playhead.
 - **Notebook** saves observations on this device. Export your notes before clearing browser data. **Share** creates a link containing the setup, original comparison, learning level and optional assignment. Keep personal details out of shared text.
 - **Measure** compares local video points or CSV readings with the simulation. **Research** exports time series, trial sweeps, equations, JSON and a Jupyter notebook. These are educational models. Validate assumptions and measurements independently before relying on the results.
 - The public guide recognises a limited set of commands such as “Mars”, “Moon” and “ramp 35 degrees”. Gemini conversations, language preferences and microphone questions require the server edition with a valid key.

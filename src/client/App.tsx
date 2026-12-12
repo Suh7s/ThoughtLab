@@ -34,6 +34,7 @@ import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
 
 import { Discovery, entry, curveFromHash, tools, type Tool, type Entry } from './components/Discovery';
 import { parseRun, levels, VERSION, describe, csv, download, series, type Level, type Run } from './state/discovery';
+import { findSimulation } from './state/simulationLinks';
 import { localTurn } from './state/localGuide';
 
 const staticEdition = import.meta.env.MODE === 'pages';
@@ -61,6 +62,7 @@ export function App() {
   const [mode,setMode]=useState<Level>(sharedRun?.mode ?? 'Learn');
   const [language,setLanguage]=useState('Match my question');
   const [tool,setTool]=useState<Tool|null>(initialCurve?'More labs':null);
+  const [libraryStart,setLibraryStart]=useState(initialCurve);
   const [task,setTask]=useState(sharedRun?.task || '');
   const [notice,setNotice]=useState((globalThis.location?.hash ?? '') && !sharedRun && !initialCurve ? 'This link could not be opened. Showing the default experiment.' : '');
   const [log,setLog]=useState<Entry[]>([]);
@@ -439,6 +441,17 @@ export function App() {
         commitDebounceRef.current = null;
       }
 
+      const simulation=findSimulation(question);
+      if(simulation){
+        cancelInFlightTutorRequest();
+        if (stateRef.current.activeConfig!==stateRef.current.committedConfig) {
+          dispatch({type:'COMMIT_CONFIG',config:stateRef.current.activeConfig});
+        }
+        setLibraryStart(simulation);
+        setTool('More labs');
+        dispatch({type:'SET_PLAYING',isPlaying:false});
+        return;
+      }
       setMobileTab('tutor');setNotice('');
       let cur = stateRef.current;
       const uncommittedDiff = computeChangedParameterSummary(cur.committedConfig, cur.activeConfig);
@@ -479,7 +492,7 @@ export function App() {
         showUserBubble: true,
       });
     },
-    [executeTextTutorTurn],
+    [executeTextTutorTurn,cancelInFlightTutorRequest],
   );
 
   const handleSendVoiceClip = useCallback(
@@ -635,7 +648,7 @@ export function App() {
     <div className="workstation-shell" data-level={mode}>
       {tool && <Discovery key={tool} tool={tool} open={openTool} close={()=>setTool(null)} run={run} trajectory={trajectory}
         load={loadRun} notes={notes} history={log} save={save} forget={()=>updateNotes([])}
-        language={language} setLanguage={setLanguage} online={!local} initialCurve={initialCurve}
+        language={language} setLanguage={setLanguage} online={!local} initialCurve={libraryStart}
         explanation={[...state.feed].reverse().find(f=>f.role==='tutor' && f.baseRevision===state.experimentRevision)?.text}/>}
       {/* 1. Compact Product Header */}
       <header className="workstation-header">

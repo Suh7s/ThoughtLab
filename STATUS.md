@@ -4,20 +4,22 @@ Updated 2026-12-12
 
 ## Public edition
 
-[Open ThoughtLab](https://suh7s.github.io/ThoughtLab/) · GitHub Pages · branch `gh-pages` · release `0315997`
+[Open ThoughtLab](https://suh7s.github.io/ThoughtLab/) · GitHub Pages · branch `gh-pages` · release `4033813`
 
-The static site uses the local guide. The previous temporary Cloud Run deployment is no longer available. The Express edition retains the Gemini integrations and requires a server-side key and a configured host.
+The three core experiments and 25 additional simulations run in the browser. The static site uses the local guide. The previous temporary Cloud Run deployment is no longer available. The Express edition retains the Gemini integrations and requires a server-side key and a configured host.
 
 | Check | Result |
 | --- | --- |
 | TypeScript | PASS |
-| Automated tests (84) | PASS |
+| Automated tests (140) | PASS |
 | Production client and server build | PASS |
 | Static Pages build | PASS |
+| Chrome playback, input limits, motion, responsive layout for all 25 library scenes | PASS |
+| Local named experiments, new and legacy links, time-series CSV | PASS |
 | Local production HTTP smoke checks | PASS |
 | Public Chrome checks at desktop, tablet and phone widths | PASS |
 | Public ramp friction, Mars, Moon and prediction checks | PASS |
-| Public graph models, sweeps, notebook, links and file exports | PASS |
+| Graph models, sweeps, notebook, links and file exports | PASS |
 | Public local video point capture and setup import | PASS |
 
 ## Previous server release (archived)
