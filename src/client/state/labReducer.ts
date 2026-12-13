@@ -30,6 +30,7 @@ export const COLOR_TOKENS: readonly ObjectColorToken[] = [
 ];
 
 export interface TutorFeedEntry {
+  readonly source?: string;
   readonly id: string;
   readonly role: 'user' | 'tutor';
   readonly modality: 'text' | 'voice';
@@ -143,6 +144,7 @@ export type LabAction =
     }
   | {
       readonly type: 'TUTOR_RESPONSE_RECEIVED';
+      readonly source?: string;
       readonly response: TutorResponse;
       readonly modality: 'text' | 'voice';
       readonly trigger: TutorTriggerKind;
@@ -865,6 +867,7 @@ export function labReducer(state: LabState, action: LabAction): LabState {
           : response.explanation;
 
       const tutorEntry: TutorFeedEntry = {
+        source: action.source,
         id: `tutor-${response.requestId}`,
         role: 'tutor',
         modality,

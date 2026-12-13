@@ -1252,3 +1252,54 @@ input {
     padding-inline: 4px;
   }
 }
+
+/* Local tutoring is optional. Keep the control beside the explanations. */
+.device-controls {
+  padding: 10px 12px;
+  border: 1px solid #93c5ff26;
+  border-radius: 11px;
+  background: #14202e;
+  color: #dbeaff;
+}
+.device-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: .86rem;
+  font-weight: 550;
+  flex-wrap: wrap;
+}
+.device-title svg { color: var(--blue); }
+.device-controls small, .library-guide small {
+  display: block;
+  margin-top: 5px;
+  font: 400 .79rem/1.48 var(--font-sans);
+  color: #acbed6;
+}
+.device-controls .device-title button {
+  margin-left: auto;
+  border-radius: 7px;
+  padding: 6px 9px;
+  border: 1px solid #87b9ff30;
+  background: #203853;
+  color: #cce3ff;
+  font: 500 .81rem var(--font-sans);
+  cursor: pointer;
+  min-height: 32px;
+}
+.device-controls .device-title button:hover { background: #2a4b71; }
+.device-controls progress { width: 100%; height: 6px; accent-color: var(--blue); }
+.library-guide { margin-top: 13px; border-top: 1px solid var(--border-subtle); }
+.library-guide form { display:flex; gap:6px; align-items:center; }
+.library-guide form input { min-width:0; flex:1; }
+.library-guide [role=status] { font-size: .83rem; overflow-wrap:anywhere; }
+.library-guide p { line-height:1.5; }
+.tutor-feed-scroll .bubble-text { overflow-wrap:anywhere; }
+.nano-support { font-size: .79rem; line-height:1.5; color: var(--text-secondary); }
+.nano-support summary { cursor:pointer; color:#a8bfdf; }
+.nano-support button { background:transparent; color:var(--blue); border:0; cursor:pointer; padding:5px 0; }
+@media (min-width: 1100px) {
+  .col-tutor .tutor-dock-card { max-height:calc(100dvh - 46px); }
+  .col-tutor .tutor-feed-scroll { flex: 1 1 auto; min-height:145px; }
+  .col-tutor .tutor-feed-scroll > * { flex-shrink:0; }
+}

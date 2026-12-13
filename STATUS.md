@@ -1,22 +1,29 @@
 # ThoughtLab release status
 
-Updated 2026-12-12
+Updated 2026-12-13
 
 ## Public edition
 
-[Open ThoughtLab](https://suh7s.github.io/ThoughtLab/) · GitHub Pages · branch `gh-pages` · release `298ae09`
+[Open ThoughtLab](https://suh7s.github.io/ThoughtLab/) · GitHub Pages · branch `gh-pages` · release `eb05405`
 
-The three core experiments and 25 additional simulations run in the browser. **More labs** opens a searchable gallery with topic filters. **Browse** pauses the simulation and preserves its setup and playhead until another lab is selected. **Lab guide**, **Advanced settings** and **Measurements, equations & graphs** open on demand. The static site uses the local guide. The previous temporary Cloud Run deployment is no longer available. The Express edition retains the Gemini integrations and requires a server-side key and a configured host.
+The three core experiments and 25 additional simulations run in the browser. **More labs** opens a searchable gallery with topic filters. **Browse** pauses the simulation and preserves its setup and playhead until another lab is selected. **Lab guide**, **Advanced settings** and **Measurements, equations & graphs** open on demand. The static site uses the offline guide by default. **Lab guide** and **Tutor settings** offer optional English explanations with Gemini Nano on compatible Chrome devices. Select **Turn on** or **Download & use** to opt in for the current page session. The first download may require several GB. The local guide stays available during setup and handles unavailable models and failed requests. Commands and numeric results always come from the local lab. The Pages tutor requires no server, key or paid AI service. Each library simulation has its own **Lab guide**.
+
+Try “Moon”, “What happens at the apex?”, “turn on air drag”, “ramp 35 degrees”, “static friction 0.9”, “show vectors” or “open pendulum”.
+
+The previous temporary Cloud Run deployment is no longer available. The Express edition retains the Gemini integrations and requires a server-side key and a configured host.
 
 | Check | Result |
 | --- | --- |
 | TypeScript | PASS |
-| Automated tests (142) | PASS |
+| Automated tests (154) | PASS |
 | Production client and server build | PASS |
 | Static Pages build | PASS |
 | Chrome playback, input limits, motion, responsive layout for all 25 library scenes | PASS |
 | Chrome gallery, topic filters, saved playhead and workspace widths from 320 to 1440 px | PASS |
 | Local named experiments, new and legacy links, time-series CSV | PASS |
+| Chrome offline answers and controls across all 28 experiments | PASS |
+| Browser Prompt API test double for setup, progress, grounded inputs, replies, failure fallback, cancellation and opt-out | PASS |
+| Real Gemini Nano generation | UNVERIFIED — Chrome 159 reported `LanguageModel.availability()` as `unavailable` in the test profiles. |
 | Local production HTTP smoke checks | PASS |
 | Public Chrome checks at desktop, tablet and phone widths | PASS |
 | Public ramp friction, Mars, Moon and prediction checks | PASS |

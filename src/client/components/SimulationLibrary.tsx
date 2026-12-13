@@ -1,3 +1,4 @@
+import { LibraryGuide } from './LibraryGuide';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { curves, type Curve } from '../../shared/physics/curves.js';
 import {
@@ -8,7 +9,7 @@ import {
   type Control,
   type Setup,
 } from '../../shared/physics/labMotion.js';
-import { csv, download } from '../state/discovery';
+import { csv, download, type Level } from '../state/discovery';
 import { Chart } from './Research';
 import { Icon } from './LabIcons';
 import { LabShade, Scene, SimulationStage, type Layer } from './SimulationStage';
@@ -73,7 +74,7 @@ const Preview = memo(function Preview({ m }: { m: Curve }) {
   );
 });
 
-export function SimulationLibrary({ initial }: { initial?: Shared }) {
+export function SimulationLibrary({ initial, level = 'Learn' }: { initial?: Shared; level?: Level }) {
   const [browse, setBrowse] = useState(!initial);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState('');
@@ -200,7 +201,7 @@ export function SimulationLibrary({ initial }: { initial?: Shared }) {
           </span>
         </div>
       )}
-      <Experiment key={index} {...{ browse, index, m, layers, setLayers, rate, setRate, shared }} />
+      <Experiment key={index} {...{ browse, index, m, layers, setLayers, rate, setRate, shared, level }} />
     </section>
   );
 }
@@ -214,6 +215,7 @@ function Experiment({
   rate,
   setRate,
   shared,
+  level,
 }: {
   browse: boolean;
   index: number;
@@ -223,6 +225,7 @@ function Experiment({
   rate: number;
   setRate: (s: number) => void;
   shared?: Shared;
+  level: Level;
 }) {
   const clock = timelines[m.name]!;
   const start = defaults(m);
@@ -447,6 +450,7 @@ function Experiment({
               CSV
             </button>
           </div>
+          <LibraryGuide frame={current} label={measurementLabel(m.name, m.y)} level={level} />
           {notice && <p role="status">{notice}</p>}
           {url && notice !== 'Link copied.' && (
             <input readOnly aria-label="Simulation link" value={url} onFocus={(e) => e.target.select()} />

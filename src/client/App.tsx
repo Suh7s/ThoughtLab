@@ -36,6 +36,8 @@ import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
 import { Discovery, entry, curveFromHash, type Tool, type Entry } from './components/Discovery';
 import { parseRun, levels, VERSION, describe, csv, download, series, type Level, type Run } from './state/discovery';
 import { findSimulation } from './state/simulationLinks';
+import { DeviceTutor, useDeviceTutor } from './components/DeviceTutor';
+import { snapshot } from './state/nano';
 import { localTurn } from './state/localGuide';
 
 const staticEdition = import.meta.env.MODE === 'pages';
@@ -119,8 +121,9 @@ export function App() {
   },[mobileTab]);
   const speechPlayer = useSpeechPlayer();
   const local = staticEdition || capabilities?.geminiConfigured === false || healthOk===false;
-  const preferences=useRef({mode,language,local});
-  preferences.current={mode,language,local};
+  const nano = useDeviceTutor(staticEdition);
+  const preferences=useRef({mode,language,local,nano});
+  preferences.current={mode,language,local,nano};
   function tutorHistory(){
     const pref=preferences.current;
     return [...stateRef.current.history.slice(-9),{
@@ -294,8 +297,10 @@ export function App() {
       const wantSpeech = speechRef.current.autoSpeak && !speechRef.current.isMuted;
 
       try {
-        const response = preferences.current.local
-          ? localTurn(requestId,params.message,params.context,preferences.current.mode,params.trigger==='parameter_change')
+        const {local, mode, nano} = preferences.current;
+        let source = local ? 'Offline guide' : undefined;
+        let response = local
+          ? localTurn(requestId,params.message,params.context,mode,params.trigger==='parameter_change')
           : await postTextTutorTurn(
           {
             requestId,
@@ -308,6 +313,19 @@ export function App() {
           controller.signal,
         );
 
+        // Edits are always applied locally and immediately. Nano only writes prose.
+        if (nano?.status === 'active' && params.trigger !== 'parameter_change' &&
+            response.action.type === 'EXPLAIN') {
+          const text = await nano.ask({
+            level:mode, question:params.message, facts:snapshot(params.context,response),
+            previous:stateRef.current.history.filter(turn=>turn.role==='user' && turn.experimentRevision===params.context.experimentRevision)
+              .slice(-4).map(turn=>turn.role+' — '+turn.text),
+          },controller.signal);
+          if (text) {
+            source='Gemini Nano';
+            response={...response,explanation:text};
+          }
+        }
         if (controller.signal.aborted) return;
 
         if (
@@ -323,6 +341,7 @@ export function App() {
         dispatch({
           type: 'TUTOR_RESPONSE_RECEIVED',
           response,
+          source,
           modality: 'text',
           trigger: params.trigger,
           timestampIso: new Date().toISOString(),
@@ -411,8 +430,9 @@ export function App() {
   );
 
   const handlePreviewConfig = useCallback((nextConfig: ExperimentConfig) => {
+    if (stateRef.current.tutorLoading && preferences.current.local) cancelInFlightTutorRequest();
     dispatch({ type: 'PREVIEW_CONFIG', config: nextConfig });
-  }, []);
+  }, [cancelInFlightTutorRequest]);
 
   const handleScheduleCommit = useCallback(
     (nextConfig: ExperimentConfig, immediate = false) => {
@@ -673,6 +693,7 @@ export function App() {
   const activeCapability = experiments.find((e) => e.id === state.activeConfig.familyId);
 
   return (
+    <DeviceTutor.Provider value={nano}>
     <div className="workstation-shell" data-level={mode} data-guide={mobileTab==='tutor'}>
       {tool && <Discovery key={tool} tool={tool} open={openTool} close={()=>setTool(null)} run={run} trajectory={trajectory}
         load={loadRun} notes={notes} history={log} save={save} forget={()=>updateNotes([])}
@@ -718,7 +739,7 @@ export function App() {
                 <button onClick={()=>openTool('Tutor settings')}><Icon name="guide"/>Tutor settings</button>
                 <span className="lab-status" title={COORDINATE_CONVENTION.unitSystem}>
                   <i className={'dot '+(local?'dot-warn':'dot-ok')}/>
-                  {local?'Local lab · Gemini offline':healthOk===null?'Connecting':'Gemini online'}
+                  {local?(nano?.status==='active'?'Gemini Nano · On device':'Offline guide'):healthOk===null?'Connecting':'Gemini online'}
                 </span>
               </div>
             </details>
@@ -745,7 +766,7 @@ export function App() {
         </>}
       </div>}
       <div className="question-strip">
-      <QuestionComposerBar local={local}
+      <QuestionComposerBar local={local} nanoActive={nano?.status==='active'}
         feed={state.feed}
         tutorLoading={state.tutorLoading}
         tutorError={state.tutorError}
@@ -896,5 +917,6 @@ export function App() {
         </div>
       </main>
     </div>
+    </DeviceTutor.Provider>
   );
 }

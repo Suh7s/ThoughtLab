@@ -10,6 +10,7 @@ export type VoiceUiState = 'idle' | 'listening' | 'processing' | 'speaking' | 'e
 
 export interface QuestionComposerBarProps {
   readonly local?: boolean;
+  readonly nanoActive?: boolean;
   readonly feed: readonly TutorFeedEntry[];
   readonly tutorLoading: boolean;
   readonly tutorError: TutorErrorState | null;
@@ -52,7 +53,7 @@ export function deriveVoiceUiState(params: {
 }
 
 export function QuestionComposerBar({
-  local,
+  local, nanoActive,
   feed,
   tutorLoading,
   tutorError,
@@ -131,7 +132,7 @@ export function QuestionComposerBar({
               id="top-physics-question-input"
               type="text"
               className="top-composer-input"
-              placeholder={local ? 'Try “Mars” or “pendulum”' : "What if we launched a ball on the Moon?"}
+              placeholder={nanoActive ? "Ask Gemini Nano about this lab" : local ? 'Try “Mars” or “pendulum”' : "What if we launched a ball on the Moon?"}
               maxLength={1400}
               value={questionDraft}
               onChange={(e) => setQuestionDraft(e.target.value)}

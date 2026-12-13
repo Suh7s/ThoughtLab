@@ -1,5 +1,6 @@
 import { describe, type Level } from '../state/discovery';
-import { useEffect, useRef, useState } from 'react';
+import { DeviceTutor, DeviceControls } from './DeviceTutor';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type {
   ExperimentConfig,
   ExperimentFamilyId,
@@ -81,6 +82,7 @@ export function TutorDock({
   onClearError,
   onCacheSpeech,
 }: TutorDockProps) {
+  const nano = useContext(DeviceTutor);
   const [followupDraft, setFollowupDraft] = useState('');
   const [predictionOpen, setPredictionOpen] = useState(false);
   const [selectedGuess, setSelectedGuess] = useState<string | null>(null);
@@ -183,10 +185,11 @@ export function TutorDock({
             geminiConfigured ? 'conn-live' : 'conn-local'
           }`}
         >
-          {geminiConfigured ? 'Gemini online' : 'Gemini offline'}
+          {geminiConfigured ? 'Gemini online' : nano?.status==='active'?'On device':'Offline guide'}
         </span>
       </div>
 
+      <DeviceControls/>
       {/* Grounded Experiment Context & Before/After Consequence Card */}
       <div className="grounded-state-card">
         <div className="grounded-title-row">
@@ -311,7 +314,7 @@ export function TutorDock({
         {feed.length === 0 && !tutorLoading && (
           <div className="tutor-empty-state">
             <p className="empty-subtext">
-              {geminiConfigured===false?'Try a command below or change a parameter to see a comparison.':'Ask about the motion you see, or change a parameter to compare the results.'}
+              {geminiConfigured===false && nano?.status!=='active'?'Try a question below or change a parameter to compare results.':'Ask about the motion you see, or change a parameter to compare the results.'}
             </p>
             <div className="suggested-prompts-row" style={{ marginTop: '0.45rem' }}>
               {quickExplorations.map((q) => (
@@ -359,8 +362,8 @@ export function TutorDock({
             >
               <div className="bubble-meta tabular">
                 <div className="meta-left-cluster">
-                  <span className={tag.className}>{tag.label}</span>
-                  <span>rev #{entry.baseRevision}</span>
+                  <span className={tag.className}>{entry.source ?? tag.label}</span>
+                  <span>{entry.source && (entry.action?.type==='CREATE_EXPERIMENT'||entry.action?.type==='UPDATE_EXPERIMENT')?'Updated':'rev #'+entry.baseRevision}</span>
                 </div>
 
                 <button
@@ -442,7 +445,7 @@ export function TutorDock({
         {tutorLoading && (
           <div className="tutor-loading-row tabular">
             <span className="pulse-dot" />
-            Recomputing SI state &amp; generating grounded explanation…
+            {nano?.status==='active'?'Gemini Nano is thinking…':'Preparing an explanation…'}
           </div>
         )}
         <div ref={feedEndRef} />
@@ -453,7 +456,7 @@ export function TutorDock({
         <input
           type="text"
           className="followup-input"
-          placeholder={geminiConfigured===false?'Try “Moon” or “Mars”':"Ask a follow-up about this state…"}
+          placeholder={nano?.status==='active'?'Ask about this experiment…':geminiConfigured===false?'Try “Moon” or “Mars”':"Ask a follow-up about this state…"}
           maxLength={1400}
           value={followupDraft}
           onChange={(e) => setFollowupDraft(e.target.value)}

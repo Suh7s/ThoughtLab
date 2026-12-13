@@ -1,8 +1,10 @@
+import { DeviceControls } from './DeviceTutor';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { evaluateExperimentAtTime, type ExperimentConfig, type ExperimentTrajectoryData } from '../../shared/index.js';
 import { curveFromHash } from '../state/simulationLinks';
 import { challenge, csv, download, languages, outcome, parseRun, series, shareLink, type Run } from '../state/discovery';
-import { Measurements, Research } from './Research';
+const Research=lazy(async()=>({default:(await import('./Research')).Research}));
+const Measurements=lazy(async()=>({default:(await import('./Research')).Measurements}));
 
 export { curveFromHash };
 const SimulationLibrary=lazy(async()=>({default:(await import('./SimulationLibrary')).SimulationLibrary}));
@@ -74,7 +76,7 @@ export function Discovery({tool,close,open,run,trajectory,load,history,notes,sav
   const q=challenge(run.config.familyId);
   const apply=(config:ExperimentConfig)=>load({...run,config},true);
   return <Sheet title={tool} close={close}>
-    {tool==='More labs' && <Suspense fallback={<p role="status">Loading simulations…</p>}><SimulationLibrary initial={initialCurve}/></Suspense>}
+    {tool==='More labs' && <Suspense fallback={<p role="status">Loading simulations…</p>}><SimulationLibrary initial={initialCurve} level={run.mode}/></Suspense>}
     {tool==='Share' && <Share run={run} load={load}/>}
     {tool==='Challenge' && <>
       <p>Predict first, then watch a fresh experiment. Your current setup stays in the notebook history.</p>
@@ -118,15 +120,15 @@ export function Discovery({tool,close,open,run,trajectory,load,history,notes,sav
         <button onClick={()=>download('experiment.json',JSON.stringify(run,null,2),'application/json')}>Run JSON</button>
         <button onClick={()=>open('Measure')}>Compare measurements</button>
       </div>
-      <hr/><Research run={run} trajectory={trajectory} apply={apply}/>
+      <hr/><Suspense fallback={<p role="status">Loading research tools…</p>}><Research run={run} trajectory={trajectory} apply={apply}/></Suspense>
     </>}
-    {tool==='Measure' && <Measurements config={run.config}/>}
+    {tool==='Measure' && <Suspense fallback={<p role="status">Loading measurement tools…</p>}><Measurements config={run.config}/></Suspense>}
     {tool==='Tutor settings' && <>
       {online?<><label>Gemini answer language<select value={language} onChange={e=>setLanguage(e.target.value)}>
         {languages.map(s=><option key={s}>{s}</option>)}
       </select></label>
       <p>Text and voice questions, recent context and experiment changes go to Gemini. Keep personal details out of questions and labels. Check answers against the measurements.</p></>:
-      <p>Local edition · Gemini is offline. Use the quick experiments and built-in explanations. Your experiment runs in this browser.</p>}
+      <><DeviceControls settings/><p>The offline guide answers common questions and controls experiments. Try “ramp 35 degrees”, “turn on air drag” or “how far does it travel?”</p></>}
       <p>Switch the level beside ThoughtLab to change the detail of explanations. No account or age is required.</p>
       <button onClick={()=>open('Challenge')}>Try a prediction</button>
     </>}
