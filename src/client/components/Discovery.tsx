@@ -2,19 +2,16 @@ import { DeviceControls } from './DeviceTutor';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { evaluateExperimentAtTime, type ExperimentConfig, type ExperimentTrajectoryData } from '../../shared/index.js';
 import { curveFromHash } from '../state/simulationLinks';
-import { challenge, csv, download, languages, outcome, parseRun, series, shareLink, type Run } from '../state/discovery';
+import { entry, type Entry, challenge, csv, download, languages, outcome, parseRun, series, shareLink, type Run } from '../state/discovery';
 const Research=lazy(async()=>({default:(await import('./Research')).Research}));
 const Measurements=lazy(async()=>({default:(await import('./Research')).Measurements}));
 
 export { curveFromHash };
+export { entry, type Entry } from '../state/discovery';
 const SimulationLibrary=lazy(async()=>({default:(await import('./SimulationLibrary')).SimulationLibrary}));
 
 export const tools = ['Challenge','Notebook','Share','Research','Measure','More labs','Tutor settings'] as const;
 export type Tool = typeof tools[number];
-export interface Entry {run: Run; note: string; result: string; time: string; explanation?: string}
-export function entry(run:Run,note='',explanation?:string): Entry {
-  return {run,note,result:outcome(evaluateExperimentAtTime(run.config,0)),time:new Date().toISOString(),explanation};
-}
 function Sheet({title,close,children}: {title:string,close:()=>void,children:ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(()=>{
@@ -63,11 +60,11 @@ function Share({run,load}: {run:Run,load:(r:Run)=>void}) {
     </label>
   </>;
 }
-export function Discovery({tool,close,open,run,trajectory,load,history,notes,save,forget,explanation,language,setLanguage,online,initialCurve}:{
+export function Discovery({tool,close,open,run,trajectory,load,history,notes,save,forget,explanation,language,setLanguage,online,initialCurve,onGuided}:{
   tool: Tool; close:()=>void; open:(tool:Tool)=>void;run: Run;trajectory: ExperimentTrajectoryData;
   load:(run: Run,play?:boolean,feedback?:string)=>void;
   history:Entry[];notes:Entry[];save:(item:Entry)=>void;forget:()=>void;explanation?:string;
-  language:string;setLanguage:(s:string)=>void;online:boolean;initialCurve?:ReturnType<typeof curveFromHash>;
+  language:string;setLanguage:(s:string)=>void;online:boolean;onGuided?:(name:string)=>void;initialCurve?:ReturnType<typeof curveFromHash>;
 }) {
   const [note,setNote]=useState('');
   const [include,setInclude]=useState(false);
@@ -76,7 +73,7 @@ export function Discovery({tool,close,open,run,trajectory,load,history,notes,sav
   const q=challenge(run.config.familyId);
   const apply=(config:ExperimentConfig)=>load({...run,config},true);
   return <Sheet title={tool} close={close}>
-    {tool==='More labs' && <Suspense fallback={<p role="status">Loading simulations…</p>}><SimulationLibrary initial={initialCurve} level={run.mode}/></Suspense>}
+    {tool==='More labs' && <Suspense fallback={<p role="status">Loading simulations…</p>}><SimulationLibrary initial={initialCurve} level={run.mode} onGuided={onGuided}/></Suspense>}
     {tool==='Share' && <Share run={run} load={load}/>}
     {tool==='Challenge' && <>
       <p>Predict first, then watch a fresh experiment. Your current setup stays in the notebook history.</p>

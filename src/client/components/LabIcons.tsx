@@ -1,6 +1,14 @@
 import { useId } from 'react';
 
 const lines = {
+  compass: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Zm-6-4-2.3 5.7L8 16l2.3-5.7L16 8Z',
+  right: 'M4 12h16m-7-7 7 7-7 7',
+  left: 'M20 12H4m7-7-7 7 7 7',
+  check: 'm5 12 5 5 10-11',
+  print: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM16 11h1',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  link: 'm9 15 6-6M7 11l-2 2a4.2 4.2 0 0 0 6 6l2-2m-2-10 2-2a4.2 4.2 0 0 1 6 6l-2 2',
   projectile: 'M3 19Q11 -9 21 19M2 20h4m12 0h4',
   drop: 'M5 3v4m0 4v9m-3-3 3 3 3-3M17 3v12m-3-3 3 3 3-3M13 20h8',
   ramp: 'M2 20h20V9L2 20Zm3-9 6-3 2 4-6 3z',

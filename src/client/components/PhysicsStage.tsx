@@ -8,6 +8,8 @@ import type {
   SimulationMeasurements,
   VisualizationPreferences,
 } from '../../shared/index.js';
+import { VectorReadings } from './VectorReadings';
+import { MotionInspection, PathScrubber } from './MotionInspection';
 import { RampReadout } from './RampReadout';
 import { FlightComparison } from './FlightComparison';
 import { createWorldViewport } from '../visualization/viewport';
@@ -29,6 +31,7 @@ export interface PhysicsStageProps {
   readonly originalTrajectory?: ExperimentTrajectoryData;
   readonly originalMeasurements?: SimulationMeasurements;
   readonly comparisonChanges: readonly string[];
+  readonly onGuided?: () => void;
   readonly onSetOriginal: () => void;
   readonly simulationTimeSec: number;
   readonly isPlaying: boolean;
@@ -126,6 +129,7 @@ export function PhysicsStage({
   originalTrajectory,
   originalMeasurements,
   comparisonChanges,
+  onGuided,
   onSetOriginal,
   simulationTimeSec,
   isPlaying,
@@ -139,6 +143,13 @@ export function PhysicsStage({
   onScrubTime,
   onPatchVisualization,
 }: PhysicsStageProps) {
+  const [inspecting,setInspecting]=useState(false);
+  useEffect(()=>{setInspecting(false);},[measurements.familyId]);
+  function inspect(id:string,time:number){
+    if(id!==selectedObjectId)onSelectObject(id);
+    onScrubTime(time);
+    setInspecting(true);
+  }
   const [zoomFactor, setZoomFactor] = useState(1);
   const [fbdEnabled, setShowFbdInset] = useState(false);
   const showFbdInset = fbdEnabled && measurements.familyId !== 'inclined_plane';
@@ -287,8 +298,14 @@ export function PhysicsStage({
     return { x, y, width, height };
   }, [viewport.padLeft, viewport.plotWidth, viewport.padTop]);
 
+  const useVectorKey=hasVectors&&(plotWidth<700||measurements.objects.length>1);
+  // Keep the original angle visible even when static friction held the block.
+  const originalRamp=originalTrajectory?.config.familyId==='inclined_plane'?originalTrajectory.config.params:undefined;
+  const originalTop=originalTrajectory?.objectSummaries[0]?.initialPositionM;
+
   // Deterministic non-overlapping placement for vector & body labels
   const placedVectorLabels = useMemo(() => {
+    if(useVectorKey||renderedArrows.length===0)return [];
     const occupied: { x: number; y: number; width: number; height: number }[] = [
       // Reserve coordinate triad + scale bar top-left
       { x: viewport.padLeft + 6, y: viewport.padTop + 4, width: 130, height: 52 },
@@ -299,9 +316,22 @@ export function PhysicsStage({
     // Reserve body circles + body title tags
     for (const obj of measurements.objects) {
       const sp = viewport.worldToScreen(obj.positionM.x, obj.positionM.y);
-      occupied.push({ x: sp.u - 16, y: sp.v - 28, width: 138, height: 34 });
+      occupied.push({ x: sp.u - (sp.u>viewport.svgWidth*.72?148:16), y: sp.v - 28, width:164,height:42 });
+      const summary=summaryById.get(obj.objectId);
+      if(summary){
+        const impact=viewport.worldToScreen(summary.impactPositionM.x,summary.impactPositionM.y);
+        occupied.push({x:impact.u-140,y:impact.v-5,width:236,height:28});
+        if(summary.apexTimeSec>0){
+          const p=trajectory.samples.find(sample=>Math.abs(sample.timeSec-summary.apexTimeSec)<1e-7)?.objects.find(item=>item.objectId===obj.objectId)?.positionM;
+          if(p){
+            const peak=viewport.worldToScreen(p.x,p.y);
+            occupied.push({x:peak.u-48,y:peak.v-56,width:96,height:51});
+          }
+        }
+      }
     }
 
+    occupied.push({x:viewport.padLeft+viewport.plotWidth-120,y:viewport.groundScreenV+18,width:120,height:20});
     const candidates = renderedArrows.map((arrow) => {
       const anchor = viewport.worldToScreen(arrow.vector.origin.x, arrow.vector.origin.y);
       const endU = anchor.u + arrow.lateralOffsetPx + arrow.pixelDelta.du;
@@ -351,7 +381,7 @@ export function PhysicsStage({
       },
       occupied,
     );
-  }, [renderedArrows, viewport, measurements.objects, showFbdInset, fbdBox]);
+  }, [renderedArrows, viewport, measurements.objects, showFbdInset, fbdBox, useVectorKey, summaryById, trajectory.samples]);
 
   const ramp = trajectory.config.familyId === 'inclined_plane' ? trajectory.config : undefined;
   const start = focusedSummary?.initialPositionM;
@@ -551,8 +581,11 @@ export function PhysicsStage({
       </div>
 
       </details>
-        {visualization.showTrajectoryTrail && <div className="motion-legend" aria-label="Trajectory legend">
+        <button type="button" className="vector-switch moment-toggle" aria-label="Key moments" aria-expanded={inspecting}
+          title="Jump to a key moment" onClick={()=>setInspecting(!inspecting)}><Icon name="timer" size={15}/>Moments</button>
+        {visualization.showTrajectoryTrail && measurements.totalDurationSec>0 && <div className="motion-legend" aria-label="Trajectory legend">
           <span>{originalTrajectory ? 'Now · traveled' : 'Traveled'}</span><span>Predicted</span>{originalTrajectory && <span>Original</span>}
+          {!originalTrajectory && <small>Drag the path</small>}
         </div>}
       </div>
       <div className="svg-stage-container" ref={plotContainer}>
@@ -689,13 +722,17 @@ export function PhysicsStage({
               Ground · {measurements.groundHeightM.toFixed(1)} m
             </text>
 
-            {ramp && rampTop && <g aria-label={`Ramp at ${ramp.params.inclineAngleDeg} degrees`}>
+            {ramp && rampTop && <g role="img" aria-label={`Ramp at ${ramp.params.inclineAngleDeg} degrees`}>
               <polygon points={`${rampFoot.u},${rampFoot.v} ${rampTop.u},${rampTop.v} ${rampTop.u},${rampFoot.v}`} fill="#25394a" fillOpacity=".68" />
               <line x1={rampFoot.u} y1={rampFoot.v} x2={rampTop.u} y2={rampTop.v} stroke="#8ba8bd" strokeWidth="2" />
             </g>}
 
+            {ramp && visualization.showTrajectoryTrail && originalRamp && originalTop && originalRamp.inclineAngleDeg!==ramp.params.inclineAngleDeg &&
+              <line x1={rampFoot.u} y1={rampFoot.v}
+                x2={viewport.worldToScreen(originalTop.x,originalTop.y).u} y2={viewport.worldToScreen(originalTop.x,originalTop.y).v}
+                stroke="#a5b8cd" strokeWidth="1.8" strokeDasharray="6 4"/>}
             {/* Reference / Previous Committed Trajectory (#64748B Muted Gray Dashed) */}
-            {ghostPaths.map((gp) => (
+            {!ramp && ghostPaths.map((gp) => (
               <polyline
                 key={`ghost-${gp.objectId}`}
                 points={gp.points}
@@ -738,9 +775,12 @@ export function PhysicsStage({
 
             {visualization.showTrajectoryTrail && originalMeasurements?.objects.map(obj => {
               const point = viewport.worldToScreen(obj.positionM.x, obj.positionM.y);
+              if(originalRamp)return <rect key={obj.objectId} x="-13" y="-20" width="26" height="20" rx="3"
+                transform={`translate(${point.u} ${point.v}) rotate(${-originalRamp.inclineAngleDeg})`}
+                fill="none" stroke="#c9d6e6" strokeWidth="1.8" strokeDasharray="4 3"/>;
               return <circle key={obj.objectId} cx={point.u} cy={point.v} r="10.5"
                 fill="none" stroke="#b9c6d6" strokeWidth="2" strokeDasharray="4 2">
-                <title>Original {obj.label} at {clampedTime.toFixed(2)} s</title>
+                <title>{'Original '+obj.label+' at '+clampedTime.toFixed(2)+' s'}</title>
               </circle>;
             })}
 
@@ -778,6 +818,8 @@ export function PhysicsStage({
                   summary.initialVelocityMpS.x * summary.apexTimeSec;
               }
               const apexScreen = viewport.worldToScreen(apexX, summary.maxHeightM);
+              const markerNearby = objState && Math.abs(viewport.worldToScreen(objState.positionM.x,objState.positionM.y).u-apexScreen.u)<140
+                && Math.abs(viewport.worldToScreen(objState.positionM.x,objState.positionM.y).v-apexScreen.v)<48;
               const showApex =
                 summary.maxElevationAboveGroundM > 0.35 && summary.apexTimeSec > 0.04;
 
@@ -788,8 +830,8 @@ export function PhysicsStage({
                       {singleArc && <line x1="0" x2="0" y1="8" y2={viewport.groundScreenV-apexScreen.v} stroke="#8cbfff" opacity=".46" strokeDasharray="3 5"/>}
                       <circle r="4" fill="#0A111C" stroke={palette.stroke} strokeWidth="1.5" />
                       <text
-                        x="0"
-                        y={-14 - idx * 14}
+                        x={Math.max(viewport.padLeft+48-apexScreen.u,Math.min(0,viewport.svgWidth-viewport.padRight-48-apexScreen.u))}
+                        y={markerNearby && apexScreen.v-viewport.padTop>52 ? -44 - idx * 14 : -14 - idx * 14}
                         textAnchor="middle"
                         fill={palette.stroke}
                         fontSize="11.5"
@@ -844,6 +886,9 @@ export function PhysicsStage({
               const labelLeft = atLaunch ? screenPos.u - viewport.padLeft > 80 :
                 screenPos.u > viewport.svgWidth * 0.72 || (measurements.familyId === 'comparative_free_fall' && idx % 2 === 0);
               const launchLabelX = labelLeft ? -10 : Math.max(0, viewport.padLeft + 36 - screenPos.u);
+              const compactLabel=plotWidth<510&&measurements.objects.length>1;
+              const label=compactLabel?String.fromCharCode(65+idx)+' · '+Number(obj.massKg.toPrecision(4))+' kg':
+                obj.label+(hasVectors&&!obj.label.includes('kg')?` (${obj.massKg} kg)`:'');
               const pixelRadius = Math.max(
                 7,
                 Math.min(15, obj.radiusM * viewport.pxPerMeter * 0.85 + 6.5),
@@ -884,7 +929,7 @@ export function PhysicsStage({
                     fontSize="12"
                     fontWeight="500"
                   >
-                    {obj.label}{hasVectors ? ` (${obj.massKg} kg)` : ''}
+                    {label}
                   </text>
                 </g>
               );
@@ -963,6 +1008,9 @@ export function PhysicsStage({
               </g>
             ))}
 
+            {visualization.showTrajectoryTrail && measurements.totalDurationSec>0 &&
+              <PathScrubber view={viewport} trajectory={trajectory} playing={isPlaying} time={clampedTime}
+                selected={selectedObjectId} onSeek={inspect}/>}
             {/* Toggleable Schematic Free-Body Diagram (FBD) Inset */}
             {showFbdInset && focusedObject && (
               <g transform={`translate(${fbdBox.x}, ${fbdBox.y})`}>
@@ -1220,6 +1268,10 @@ export function PhysicsStage({
         </svg>
       </div>
 
+      {useVectorKey&&<VectorReadings measurements={measurements} visualization={visualization} arrows={renderedArrows}
+        selected={selectedObjectId} select={onSelectObject}/>}
+      {inspecting && focusedSummary && <MotionInspection summary={focusedSummary} measurements={measurements}
+        time={clampedTime} onSeek={inspect} selected={focusedSummary.objectId} close={()=>setInspecting(false)}/>}
       {ramp && <RampReadout config={ramp} now={measurements} original={originalTrajectory?.config}
         before={originalMeasurements} setOriginal={onSetOriginal} />}
       {!ramp && focusedSummary && originalTrajectory && <FlightComparison current={focusedSummary} original={originalSummary} changes={comparisonChanges}
@@ -1227,10 +1279,15 @@ export function PhysicsStage({
       {!ramp && focusedSummary && (!originalTrajectory || !originalSummary) && <dl className="stage-measures" aria-label={`Flight summary for ${focusedSummary.label}`}>
         <div><dt><Icon name="timer" size={16}/>Flight time</dt><dd>{focusedSummary.impactTimeSec.toFixed(2)} <small>s</small></dd></div>
         <div><dt title="Maximum height above ground"><Icon name="height" size={16}/>Peak height</dt><dd>{focusedSummary.maxElevationAboveGroundM.toFixed(2)} <small>m</small></dd></div>
-        <div><dt><Icon name="distance" size={16}/>Range</dt><dd>{focusedSummary.horizontalRangeM.toFixed(2)} <small>m</small></dd></div>
+        {measurements.familyId==='comparative_free_fall'?
+          <div><dt><Icon name="drop" size={16}/>Impact speed</dt><dd>{focusedSummary.impactSpeedMpS.toFixed(2)} <small>m/s</small></dd></div>:
+          <div><dt><Icon name="distance" size={16}/>Range</dt><dd>{focusedSummary.horizontalRangeM.toFixed(2)} <small>m</small></dd></div>}
       </dl>}
 
-      {!ramp && !originalTrajectory && <p className="comparison-hint">Change a parameter to compare the original motion with your new run.</p>}
+      {!inspecting && !originalTrajectory && onGuided && <button className="stage-invitation" onClick={onGuided}>
+        <Icon name="compass" size={17}/>
+        {ramp?'Find the first angle that makes the block slide':measurements.familyId==='comparative_free_fall'?'Can you make the lighter ball land later?':'Can you land the ball on a 30 m target?'}
+        <Icon name="right" size={15}/></button>}
 
       {/* Prominent Simulation Time Readout, Transport & Scrubber Bar */}
       <div className="transport-bar">

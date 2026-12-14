@@ -1,3 +1,4 @@
+import { bodyName } from '../visualization/bodyNames';
 import {
   DEFAULT_FREE_FALL_CONFIG,
   DEFAULT_RAMP_CONFIG,
@@ -381,7 +382,7 @@ export function computeChangedParameterSummary(
       const a = prev.params.objects[i];
       const b = next.params.objects[i];
       if (!a || !b) continue;
-      const prefix = next.params.objects.length > 1 ? `${b.label} ` : '';
+      const prefix = next.params.objects.length > 1 ? `${bodyName(b,i)} ` : '';
       if (differs(a.launchSpeedMpS, b.launchSpeedMpS)) {
         push(`${prefix}v0: ${roundClean(a.launchSpeedMpS, 2)} -> ${roundClean(b.launchSpeedMpS, 2)} m/s`);
       }
@@ -433,7 +434,7 @@ export function computeChangedParameterSummary(
       const a = prev.params.objects[i];
       const b = next.params.objects[i];
       if (!a || !b) continue;
-      const prefix = `${b.label} `;
+      const prefix = `${bodyName(b,i)} `;
       if (differs(a.massKg, b.massKg)) {
         push(`${prefix}mass: ${roundClean(a.massKg, 2)} -> ${roundClean(b.massKg, 2)} kg`);
       }

@@ -1,5 +1,6 @@
+import { displayMeasurements } from './visualization/bodyNames';
 import { Icon } from './components/LabIcons';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   COORDINATE_CONVENTION,
   SUPPORTED_EXPERIMENT_CAPABILITIES,
@@ -14,7 +15,8 @@ import {
 import { ParameterControls } from './components/ParameterControls';
 import { PhysicsStage } from './components/PhysicsStage';
 import { QuestionComposerBar } from './components/QuestionComposerBar';
-import { TelemetryAndPlots } from './components/TelemetryAndPlots';
+import { MobilePreview } from './components/MobilePreview';
+import { ToolLoader } from './components/ToolLoader';
 import { TutorDock } from './components/TutorDock';
 import { useSpeechPlayer } from './hooks/useSpeechPlayer';
 import type { CapturedVoiceClip } from './hooks/useVoiceRecorder';
@@ -33,15 +35,19 @@ import {
 } from './state/labReducer';
 import { EXPERIMENT_PRESETS, type ExperimentPreset } from './state/presets';
 
-import { Discovery, entry, curveFromHash, type Tool, type Entry } from './components/Discovery';
-import { parseRun, levels, VERSION, describe, csv, download, series, type Level, type Run } from './state/discovery';
-import { findSimulation } from './state/simulationLinks';
+import type { Tool } from './components/Discovery';
+import { entry, type Entry, parseRun, levels, VERSION, describe, csv, download, series, type Level, type Run } from './state/discovery';
+import { findSimulation, curveFromHash } from './state/simulationLinks';
 import { DeviceTutor, useDeviceTutor } from './components/DeviceTutor';
 import { snapshot } from './state/nano';
 import { localTurn } from './state/localGuide';
 
 const staticEdition = import.meta.env.MODE === 'pages';
 const notesKey = 'thoughtlab.notes.v1';
+const TelemetryAndPlots=lazy(async()=>({default:(await import('./components/TelemetryAndPlots')).TelemetryAndPlots}));
+const Discovery=lazy(async()=>({default:(await import('./components/Discovery')).Discovery}));
+const GuidedLabs = lazy(()=>import('./lessons/GuidedLabs'));
+const guidedLink = /^#guided(?:=([a-z0-9-]{1,60}))?$/.exec(globalThis.location?.hash ?? '');
 const sharedRun = parseRun((globalThis.location?.hash ?? ''));
 const initialCurve = curveFromHash((globalThis.location?.hash ?? ''));
 function readNotes():Entry[] {
@@ -66,8 +72,10 @@ export function App() {
   const [language,setLanguage]=useState('Match my question');
   const [tool,setTool]=useState<Tool|null>(initialCurve?'More labs':null);
   const [libraryStart,setLibraryStart]=useState(initialCurve);
+  const [libraryKey,setLibraryKey]=useState(0);
+  const [guided,setGuided]=useState(guidedLink ? guidedLink[1] || 'all' : undefined);
   const [task,setTask]=useState(sharedRun?.task || '');
-  const [notice,setNotice]=useState((globalThis.location?.hash ?? '') && !sharedRun && !initialCurve ? 'This link could not be opened. Showing the default experiment.' : '');
+  const [notice,setNotice]=useState((globalThis.location?.hash ?? '') && !sharedRun && !initialCurve && !guidedLink ? 'This link could not be opened. Showing the default experiment.' : '');
   const [log,setLog]=useState<Entry[]>([]);
   const [notes,setNotes]=useState(readNotes);
   const [storageError,setStorageError]=useState(false);
@@ -95,6 +103,14 @@ export function App() {
   const [lastModality, setLastModality] = useState<'text' | 'voice'>('text');
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [analysisOpen,setAnalysisOpen]=useState(false);
+  const jumpToEquations=useRef(false);
+  const showEquations=useCallback(()=>{
+    const target=document.querySelector('.equation-list');
+    if(target&&jumpToEquations.current){
+      jumpToEquations.current=false;
+      target.scrollIntoView({block:'center'});
+    }
+  },[]);
   const menu=useRef<HTMLDetailsElement>(null);
   const guide=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -185,7 +201,7 @@ export function App() {
 
   // Authoritative local deterministic physics evaluation (60fps, zero network latency)
   const measurements = useMemo(
-    () => evaluateExperimentAtTime(state.activeConfig, state.simulationTimeSec),
+    () => displayMeasurements(evaluateExperimentAtTime(state.activeConfig, state.simulationTimeSec)),
     [state.activeConfig, state.simulationTimeSec],
   );
 
@@ -220,7 +236,7 @@ export function App() {
     [original],
   );
   const originalMeasurements = useMemo(
-    () => original && evaluateExperimentAtTime(original, state.simulationTimeSec),
+    () => original && displayMeasurements(evaluateExperimentAtTime(original, state.simulationTimeSec)),
     [original, state.simulationTimeSec],
   );
 
@@ -677,6 +693,22 @@ export function App() {
     setTask(next.task);setMode(next.mode);setNotice(feedback);setTool(null);
     setMobileTab('stage');setLibraryOpen(false);
   }
+  function openGuided(start:string){
+    cancelInFlightTutorRequest();
+    if(commitDebounceRef.current!==null){
+      window.clearTimeout(commitDebounceRef.current);
+      commitDebounceRef.current=null;
+      commitConfigAndExplain(stateRef.current.activeConfig);
+    }
+    speechPlayer.stopSpeech();
+    dispatch({type:'SET_PLAYING',isPlaying:false});
+    setLibraryOpen(false);
+    setGuided(start);
+  }
+  function closeGuided(){
+    setGuided(undefined);
+    if(location.hash.startsWith('#guided')) window.history.replaceState(null,'',location.pathname+location.search);
+  }
   function openTool(next:Tool){
     if(menu.current?.open){menu.current.open=false;menu.current.querySelector('summary')?.focus();}
     if(next==='More labs')setLibraryStart(undefined);
@@ -695,10 +727,24 @@ export function App() {
   return (
     <DeviceTutor.Provider value={nano}>
     <div className="workstation-shell" data-level={mode} data-guide={mobileTab==='tutor'}>
-      {tool && <Discovery key={tool} tool={tool} open={openTool} close={()=>setTool(null)} run={run} trajectory={trajectory}
+      {guided&&<ToolLoader name="guided labs" dismiss={closeGuided}>
+        <GuidedLabs start={guided} insideLibrary={tool==='More labs'} close={closeGuided}
+          onMotion={(config,original,focusId)=>{
+            closeGuided();
+            loadRun({...run,config,original,task:''}, !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+            dispatch({type:'SELECT_OBJECT',objectId:focusId});
+          }}
+          onScene={scene=>{
+            closeGuided();
+            setLibraryStart(scene);
+            setLibraryKey(v=>v+1);
+            setTool('More labs');
+          }}/>
+      </ToolLoader>}
+      {tool && <ToolLoader name={tool} key={tool+libraryKey} dismiss={()=>setTool(null)}><Discovery onGuided={openGuided} tool={tool} open={openTool} close={()=>setTool(null)} run={run} trajectory={trajectory}
         load={loadRun} notes={notes} history={log} save={save} forget={()=>updateNotes([])}
         language={language} setLanguage={setLanguage} online={!local} initialCurve={libraryStart}
-        explanation={[...state.feed].reverse().find(f=>f.role==='tutor' && f.baseRevision===state.experimentRevision)?.text}/>}
+        explanation={[...state.feed].reverse().find(f=>f.role==='tutor' && f.baseRevision===state.experimentRevision)?.text}/></ToolLoader>}
       {/* 1. Compact Product Header */}
       <header className="workstation-header">
         <div className="header-top-row">
@@ -758,7 +804,7 @@ export function App() {
           <button onClick={()=>openTool('Challenge')}>Make a guess →</button>
         </> : mode==='Advanced'? <>
           <span>{describe(state.activeConfig,measurements,mode)}</span>
-          <button onClick={()=>{setAnalysisOpen(true);requestAnimationFrame(()=>document.querySelector('.equation-list')?.scrollIntoView({block:'center'}));}}>See equations ↓</button>
+          <button onClick={()=>{jumpToEquations.current=true;setAnalysisOpen(true);showEquations();}}>See equations ↓</button>
         </> : <>
           <span>{describe(state.activeConfig,measurements,mode)}</span>
           <button onClick={()=>openTool('Research')}>Sweep inputs</button>
@@ -783,6 +829,7 @@ export function App() {
         <nav className="quick-actions" aria-label="Lab shortcuts">
           <button aria-label="Presets" title="Presets" aria-expanded={libraryOpen} aria-controls="experiment-library" onClick={()=>setLibraryOpen(!libraryOpen)}><Icon name="presets" size={16}/><span>Presets</span></button>
           <button aria-label="Challenge" title="Challenge" onClick={()=>openTool('Challenge')}><Icon name="challenge"/><span>Challenge</span></button>
+          <button className="guided-entry" aria-label="Guided labs" title="Guided labs" onClick={()=>openGuided('all')}><Icon name="compass"/><span>Guided labs</span></button>
           <button aria-label="Lab guide" title="Lab guide" aria-pressed={mobileTab==='tutor'} onClick={()=>setMobileTab(mobileTab==='tutor'?'stage':'tutor')}><Icon name="guide"/><span>Lab guide</span>{state.tutorLoading&&<i className="pulse-dot"/>}</button>
         </nav>
       </div>
@@ -810,6 +857,7 @@ export function App() {
       <main className="workstation-body">
         <div className="workbench-three-col">
           <div className="col-parameters">
+            {mobileTab==='stage'&&!tool&&!guided&&<MobilePreview run={trajectory} original={originalTrajectory} selected={state.selectedObjectId}/>}
             <ParameterControls simple={mode==='Explore'}
               config={state.activeConfig}
               selectedObjectId={state.selectedObjectId}
@@ -831,6 +879,7 @@ export function App() {
               originalTrajectory={originalTrajectory}
               originalMeasurements={originalMeasurements}
               comparisonChanges={comparisonChanges}
+              onGuided={()=>openGuided(({projectile_motion:'two-throws',comparative_free_fall:'falling-through-air',inclined_plane:'first-slip'})[state.activeConfig.familyId])}
               onSetOriginal={() => dispatch({ type: 'SET_ORIGINAL' })}
               simulationTimeSec={state.simulationTimeSec}
               isPlaying={state.isPlaying}
@@ -887,12 +936,13 @@ export function App() {
 
         {/* 4. Bottom Scientific Analysis Region (Measurements + Deltas, Equations, Plots) */}
         <div className="analysis-actions">
-          <button aria-expanded={analysisOpen} aria-controls="science-detail" onClick={()=>setAnalysisOpen(!analysisOpen)}><Icon name="plot"/>Measurements, equations &amp; graphs <Icon name="down" size={16}/></button>
+          <button aria-expanded={analysisOpen} aria-controls="science-detail" onClick={()=>{jumpToEquations.current=false;setAnalysisOpen(!analysisOpen)}}><Icon name="plot"/>Measurements, equations &amp; graphs <Icon name="down" size={16}/></button>
           <button onClick={()=>openTool('Measure')}><Icon name="measure"/>Measure</button>
           <button onClick={()=>openTool('Research')}><Icon name="plot"/>Research</button>
         </div>
-        <div id="science-detail" className="region-analysis" hidden={!analysisOpen}>
-          <TelemetryAndPlots
+        <section id="science-detail" aria-label="Governing Equations, measurements and graphs" className="region-analysis" hidden={!analysisOpen}>
+          {analysisOpen&&<ToolLoader name="measurements" dismiss={()=>setAnalysisOpen(false)}>
+          <TelemetryAndPlots onReady={showEquations}
             reveal={(patch)=>{
               dispatch({type:'PATCH_VISUALIZATION',patch});
               setMobileTab('stage');
@@ -914,7 +964,8 @@ export function App() {
               dispatch({ type: 'SET_SIMULATION_TIME', timeSec: t, stopPlaying: true })
             }
           />
-        </div>
+          </ToolLoader>}
+        </section>
       </main>
     </div>
     </DeviceTutor.Provider>

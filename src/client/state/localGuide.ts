@@ -1,3 +1,4 @@
+import { displayMeasurements } from '../visualization/bodyNames';
 import {
   DEFAULT_FREE_FALL_CONFIG,
   DEFAULT_PROJECTILE_CONFIG,
@@ -338,7 +339,7 @@ export function localTurn(
         ? 'The steeper throw goes higher and stays up longer, but moves sideways more slowly. Both cover the same horizontal distance.'
         : describe(next, m, level);
     explanation = [why, before && 'Before · ' + before, 'Now · ' + outcome(m)].filter(Boolean).join('\n\n');
-  } else if (!parsed) explanation = answer(q, ctx, m, level);
+  } else if (!parsed) explanation = answer(q, ctx, displayMeasurements(m), level);
   const invalid = parsed && !parsed.success;
   const overlay = /^(show|hide) (?:the )?(grid|trails?|vectors?)$/.exec(q);
   const visible = overlay?.[1] === 'show';

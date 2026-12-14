@@ -1303,3 +1303,138 @@ input {
   .col-tutor .tutor-feed-scroll { flex: 1 1 auto; min-height:145px; }
   .col-tutor .tutor-feed-scroll > * { flex-shrink:0; }
 }
+
+/* Guided activities are optional entry points alongside free exploration. */
+.quick-actions .guided-entry, .sim-settings button.guided-entry {
+  color: #9de9d4;
+  border: 1px solid #89e0c62e;
+  background: #6cd5b70b;
+}
+.quick-actions .guided-entry:hover, .sim-settings button.guided-entry:hover, .stage-invitation:hover {
+  color: #bcfff0;
+  background: #6cd5b71c;
+}
+.sim-settings button.guided-entry, .stage-invitation {
+  display: inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  font-size: .93rem;
+  cursor:pointer;
+  min-height: 38px;
+}
+.stage-invitation {
+  order:3;
+  align-self:center;
+  border: 0;
+  background:transparent;
+  color:#9de9d4;
+  padding: 6px 13px;
+  border-radius:10px;
+  margin: 0 auto 10px;
+  line-height:1.35;
+}
+.tool-loading{
+  position:fixed;
+  inset:0;
+  z-index:80;
+  display:grid;
+  place-content:center;
+  background:#0b0e13ec;
+  gap:14px;
+  text-align:center;
+}
+.tool-loading button{padding:10px 20px;border:1px solid var(--border-strong);border-radius:9px;background:var(--bg-panel);color:white;cursor:pointer}
+@media (max-width:1099px) and (min-width:641px) {
+  .quick-actions button:not(.guided-entry) span {display:none}
+  .quick-actions .guided-entry span {display:inline}
+}
+@media (max-width:440px){
+  .quick-actions button:not(.guided-entry) svg {display:none}
+  .quick-actions .guided-entry {padding-inline:7px;}
+  .stage-invitation {font-size:.86rem; gap:6px;}
+}
+@media (max-width:371px){
+  .quick-actions .guided-entry svg {display:none}
+  .quick-actions button {font-size:.73rem; padding-inline:2px;}
+}
+
+
+/* A pointer or finger follows the time series. Only its visible path captures touch. */
+.motion-scene .trace-hit {pointer-events:stroke;cursor:grab;touch-action:none}
+.motion-scene .trace-hit:active {cursor:grabbing}
+.motion-scene .trace-hover text {font-family:var(--font-sans);stroke:none;font-variant-numeric:tabular-nums}
+.motion-legend small{color:#a3bedc;font-size:inherit;padding-left:12px;border-left:1px solid var(--border-strong)}
+.motion-scene .scene-tools {align-items:center}
+.moment-toggle[aria-expanded=true]{color:#badaff;background:#20334b;border-color:#365373}
+.motion-inspection{background:#121d2b;padding:12px 20px;border-top:1px solid var(--border-subtle)}
+.moment-tools,.moment-values,.moment-points,.moment-close {display:flex;align-items:center;gap:9px}
+.moment-tools{justify-content:space-between;flex-wrap:wrap;position:relative;padding-right:34px}
+.moment-points{gap:5px;flex-wrap:wrap}
+.moment-points button,.moment-close {
+  font:500 .86rem var(--font-sans);
+  color:#bdd4ee;
+  padding:7px 10px;
+  border:1px solid #ffffff1a;
+  border-radius:8px;
+  background:#ffffff05;
+  overflow-wrap:anywhere;
+  min-height:33px;
+  cursor:pointer
+}
+.moment-points button:hover,.moment-close:hover{background:#ffffff13;color:#f1f7ff}
+.moment-points button[aria-pressed=true]{background:#253d5b;color:#cce7ff;border-color:#587ba1}
+.moment-close{position:absolute;top:0;right:0;background:transparent;border:none;padding:7px}
+.moment-values{flex-wrap:wrap;gap:6px 16px;font-size:.85rem;color:#a6b7cc;font-variant-numeric:tabular-nums}
+.moment-values strong{color:#f0f6ff;font-weight:540;margin-left:4px}
+.motion-inspection p {margin:9px 0 0;font-size:.92rem;line-height:1.52;color:#c0ccdc;text-wrap:pretty}
+@media(max-width:1060px){
+  .motion-legend small{display:none}
+}
+@media(max-width:575px){
+  .motion-scene .scene-tools {gap:6px}
+  .scene-tools .motion-legend {margin:4px 0 0 0;font-size:.75rem;flex:0 0 100%;gap:13px}
+  .motion-legend small {display:inline;padding-left:0;border:none;margin-left:auto}
+  .motion-scene .moment-toggle{margin-left:auto}
+  .motion-inspection {padding:12px 13px}
+  .moment-values{font-size:.84rem;gap:9px}
+  .moment-values strong{margin-left:1px}
+  .moment-points button {padding-inline:9px;min-height:36px}
+}
+@media(max-width:370px){
+  .motion-scene .scene-tools :is(button.vector-switch,summary){padding-inline:6px;font-size:.75rem;gap:4px}
+  .moment-points button{font-size:.78rem}
+  .moment-tools {padding-right:26px}
+}
+
+/* Keep numerical labels readable beside dense or narrow vector diagrams. */
+.read-vector {order:2;padding:10px 19px;border-top:1px solid var(--line,#ffffff15);font-variant-numeric:tabular-nums}
+.read-vector section+section {margin-top:9px;padding-top:8px;border-top:1px solid #ffffff11}
+.read-vector section>div {display:flex;align-items:baseline;gap:4px 18px;flex-wrap:wrap}
+.vector-reading {font-size:.86rem;color:#d9e4f2;line-height:1.7;white-space:nowrap}
+.vector-reading b {font:bold italic 1rem Georgia,serif}
+.vector-reading b sub {font-size:.8em}
+.read-vector .vector-object{cursor:pointer;display:flex;align-items:center;gap:7px;margin:0 0 5px;padding:2px 4px;border:none;background:none;font-size:.87rem;color:#a9bad1}
+.vector-object i {display:block;width:7px;height:7px;border-radius:50%}
+.vector-object[aria-pressed=true] {color:white}
+@media(max-width:640px){
+  .read-vector{padding:10px 12px}
+  .read-vector section>div{gap:4px 13px}
+  .vector-reading{font-size:.81rem}
+}
+
+.preview-marker{display:none}
+@media(max-width:815px){
+  .preview-marker{display:block;height:0;position:relative;z-index:5}
+  .mobile-preview{position:fixed;top:calc(7px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(420px,100vw - 20px);display:flex;align-items:center;background:#101a27f7;
+    border:1px solid #3d536b;border-radius:15px;padding:4px 5px;box-shadow:0 11px 33px #0007;backdrop-filter:blur(12px)}
+  .mobile-preview button{cursor:pointer;display:flex;justify-content:center;align-items:center;min-width:34px;min-height:40px;padding:0;border:0;background:none;color:#adbdcf}
+  .mobile-preview .return-sim{flex:1;justify-content:space-between;gap:10px;padding:2px 3px 2px 8px;color:#b9dcff}
+  .mobile-preview .return-sim>svg:first-child{height:63px;width:47%;flex-shrink:1}
+  .mobile-preview .return-sim>div{flex:1;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .mobile-preview small,.mobile-preview span{display:block;font-size:12px;color:#b5c6db}
+  .mobile-preview span{color:#efcb92}
+  .mobile-preview strong{display:block;margin-block:2px;font-size:17px;line-height:1.2;font-weight:580}
+  .col-parameters :is(input,select,button,summary){scroll-margin-top:97px}
+}
+@media(max-height:400px){.mobile-preview{display:none}}

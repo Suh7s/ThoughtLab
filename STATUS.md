@@ -1,34 +1,37 @@
 # ThoughtLab release status
 
-Updated 2026-12-13
+Updated 2026-12-14
 
 ## Public edition
 
-[Open ThoughtLab](https://suh7s.github.io/ThoughtLab/) · GitHub Pages · branch `gh-pages` · release `eb05405`
+[Open ThoughtLab](https://suh7s.github.io/ThoughtLab/) · [Guided labs](https://suh7s.github.io/ThoughtLab/#guided) · [Pages release ac4c3d1](https://github.com/Suh7s/ThoughtLab/commit/ac4c3d19ba4b0e3caf6a0e4df30e03cea093c8b5)
 
-The three core experiments and 25 additional simulations run in the browser. **More labs** opens a searchable gallery with topic filters. **Browse** pauses the simulation and preserves its setup and playhead until another lab is selected. **Lab guide**, **Advanced settings** and **Measurements, equations & graphs** open on demand. The static site uses the offline guide by default. **Lab guide** and **Tutor settings** offer optional English explanations with Gemini Nano on compatible Chrome devices. Select **Turn on** or **Download & use** to opt in for the current page session. The first download may require several GB. The local guide stays available during setup and handles unavailable models and failed requests. Commands and numeric results always come from the local lab. The Pages tutor requires no server, key or paid AI service. Each library simulation has its own **Lab guide**.
+Each of the 28 simulations has a guided investigation with a prediction, an observation, a measurable challenge and an explanation. Try [two throws](https://suh7s.github.io/ThoughtLab/#guided=two-throws) or [the friction threshold](https://suh7s.github.io/ThoughtLab/#guided=first-slip). Each lesson includes a blank printable worksheet and a completed lab report. Results are stored in the browser when available. Links to lessons omit learner responses.
 
-Try “Moon”, “What happens at the apex?”, “turn on air drag”, “ramp 35 degrees”, “static friction 0.9”, “show vectors” or “open pendulum”.
+In the motion labs, drag along a path or open **Moments** to inspect the current state. Compare the original and current values, including the impact speed in free fall. The phone layout keeps a small live comparison visible while you change inputs. The 25 additional simulations preserve both setups in new comparison links and still accept older links.
 
-The previous temporary Cloud Run deployment is no longer available. The Express edition retains the Gemini integrations and requires a server-side key and a configured host.
+The public site runs on GitHub Pages. The local guide handles supported questions and commands without API calls. **Lab guide** and **Tutor settings** offer optional English explanations with Gemini Nano on compatible Chrome devices. The model can require a large download. The local guide remains available during setup and when the model cannot answer.
+
+The old temporary Cloud Run deployment is no longer available. The optional Express edition supports hosted Gemini calls with a server-side key. Its health routes are separate from the static site.
+
+## Verification
 
 | Check | Result |
 | --- | --- |
-| TypeScript | PASS |
-| Automated tests (154) | PASS |
+| TypeScript, client and server | PASS |
+| 196 automated tests across 14 suites | PASS |
 | Production client and server build | PASS |
-| Static Pages build | PASS |
-| Chrome playback, input limits, motion, responsive layout for all 25 library scenes | PASS |
-| Chrome gallery, topic filters, saved playhead and workspace widths from 320 to 1440 px | PASS |
-| Local named experiments, new and legacy links, time-series CSV | PASS |
-| Chrome offline answers and controls across all 28 experiments | PASS |
-| Browser Prompt API test double for setup, progress, grounded inputs, replies, failure fallback, cancellation and opt-out | PASS |
+| Static Pages build and credential exclusion check | PASS |
+| Production Express HTTP smoke tests without a key | PASS |
+| All 28 lessons, numeric goals, hints, reports, review and progress reset in Chrome | PASS |
+| Print preview of a blank worksheet and completed report | PASS |
+| Desktop and touch playback, path scrubbing, peak, zoom, vectors, friction and mobile preview | PASS |
+| Motion commands including Mars and Moon, all 25 library simulations and the local tutor | PASS |
+| Share and restore a comparison in a fresh browser, legacy links and blocked local storage | PASS |
+| Local video points, CSV, JSON, LaTeX and notebook exports | PASS |
+| Automated accessibility checks on 16 Chrome screens and interaction states | PASS |
+| Browser Prompt API test double for setup, inputs, success, failure, cancellation and opt-out | PASS |
 | Real Gemini Nano generation | UNVERIFIED — Chrome 159 reported `LanguageModel.availability()` as `unavailable` in the test profiles. |
-| Local production HTTP smoke checks | PASS |
-| Public Chrome checks at desktop, tablet and phone widths | PASS |
-| Public ramp friction, Mars, Moon and prediction checks | PASS |
-| Graph models, sweeps, notebook, links and file exports | PASS |
-| Public local video point capture and setup import | PASS |
 
 ## Previous server release (archived)
 

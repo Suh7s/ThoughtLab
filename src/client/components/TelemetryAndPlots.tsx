@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type {
   VisualizationPreferences,
   ExperimentCapability,
@@ -13,6 +13,7 @@ import {
 } from '../visualization/vectorScaling';
 
 export interface TelemetryAndPlotsProps {
+  readonly onReady?:()=>void;
   readonly reveal?: (patch:Partial<VisualizationPreferences>)=>void;
   readonly measurements: SimulationMeasurements;
   readonly previousMeasurements?: SimulationMeasurements;
@@ -50,7 +51,7 @@ function Equation({ text, reveal }: { text: string, reveal: TelemetryAndPlotsPro
   return <>{text.split(/(\b\w+\b|\^2|\*)/).map((token, index) => {
     const sub = subscripts[token];
     const link=links[token];
-    if(link && reveal) return <button type="button" className="symbol-link" key={index} title={link[0]} aria-label={token+' · '+link[0]} onClick={()=>reveal(link[1])}>{sub?<>{sub[0]}<sub>{sub[1]}</sub></>:token}</button>;
+    if(link && reveal) return <button type="button" className="symbol-link" key={index} title={link[0]} aria-label={(sub?sub.join(''):token)+' · '+link[0]} onClick={()=>reveal(link[1])}>{sub?<>{sub[0]}<sub>{sub[1]}</sub></>:token}</button>;
     if (sub) return <span key={index}>{sub[0]}<sub>{sub[1]}</sub></span>;
     if (token === '^2') return <sup key={index}>2</sup>;
     return ({ '*': '·', rho: 'ρ', pi: 'π', alpha: 'α', g_vec: 'g⃗', sqrt: '√' } as Record<string, string>)[token] ?? token;
@@ -99,6 +100,7 @@ function renderDeltaChip(
 }
 
 export function TelemetryAndPlots({
+  onReady,
   reveal,
   measurements,
   previousMeasurements,
@@ -112,6 +114,7 @@ export function TelemetryAndPlots({
   onSelectGraph,
   onScrubTime,
 }: TelemetryAndPlotsProps) {
+  useEffect(()=>{onReady?.()},[onReady]);
   const focusedObj =
     measurements.objects.find((o) => o.objectId === selectedObjectId) ?? measurements.objects[0];
   const focusedSummary = focusedObj

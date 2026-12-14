@@ -26,6 +26,10 @@ const runSchema = z.object({
   original: configSchema.optional(),
 }).refine(r => !r.original || r.original.familyId === r.config.familyId);
 export type Run = z.infer<typeof runSchema>;
+export interface Entry {run: Run; note: string; result: string; time: string; explanation?: string}
+export function entry(run:Run,note='',explanation?:string): Entry {
+  return {run,note,result:outcome(evaluateExperimentAtTime(run.config,0)),time:new Date().toISOString(),explanation};
+}
 export function parseRun(input: string): Run | undefined {
   if (input.length > 32000) return;
   try {

@@ -16,7 +16,7 @@ import { LabShade, Scene, SimulationStage, type Layer } from './SimulationStage'
 import { fmt, list } from './scenes/Drawing';
 import '../styles/simulations.css';
 
-import type { Shared } from '../state/simulationLinks';
+import {curveHash, type Shared } from '../state/simulationLinks';
 function Slider({ axis, value, change }: { axis: Control; value: number; change: (n: number) => void }) {
   const [name, min, max, , step] = axis;
   return (
@@ -74,7 +74,7 @@ const Preview = memo(function Preview({ m }: { m: Curve }) {
   );
 });
 
-export function SimulationLibrary({ initial, level = 'Learn' }: { initial?: Shared; level?: Level }) {
+export function SimulationLibrary({ initial, level = 'Learn', onGuided }: { initial?: Shared; level?: Level; onGuided?:(name:string)=>void }) {
   const [browse, setBrowse] = useState(!initial);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState('');
@@ -130,18 +130,21 @@ export function SimulationLibrary({ initial, level = 'Learn' }: { initial?: Shar
           </select>
         </div>
         <div className="catalog-grid">
-          {matches.map((m) => (
-            <button
-              key={m.name}
-              aria-label={m.name}
-              title={m.question}
-              onClick={() => choose(curves.indexOf(m))}
-            >
-              <Preview m={m} />
-              <span>{m.name}</span>
-              <small>{m.topic}</small>
-            </button>
-          ))}
+          {matches.map((m) => {
+            const index=curves.indexOf(m);
+            const topicId='topic-'+index;
+            return <div className="catalog-entry" key={m.name}>
+              <button
+                aria-describedby={topicId}
+                title={m.question}
+                onClick={() => choose(index)}
+              >
+                <Preview m={m} />
+                <span>{m.name}</span>
+              </button>
+              <small id={topicId}>{m.topic}</small>
+            </div>;
+          })}
         </div>
         {!matches.length && (
           <div className="catalog-empty" role="status">
@@ -201,7 +204,7 @@ export function SimulationLibrary({ initial, level = 'Learn' }: { initial?: Shar
           </span>
         </div>
       )}
-      <Experiment key={index} {...{ browse, index, m, layers, setLayers, rate, setRate, shared, level }} />
+      <Experiment key={index} {...{ browse, index, m, layers, setLayers, rate, setRate, shared, level, onGuided }} />
     </section>
   );
 }
@@ -216,6 +219,7 @@ function Experiment({
   setRate,
   shared,
   level,
+  onGuided,
 }: {
   browse: boolean;
   index: number;
@@ -226,13 +230,14 @@ function Experiment({
   setRate: (s: number) => void;
   shared?: Shared;
   level: Level;
+  onGuided?:(name:string)=>void;
 }) {
   const clock = timelines[m.name]!;
   const start = defaults(m);
   const [setup, setSetup] = useState<Setup>(
     shared ? { ...start, x: shared.x, p: shared.p, q: shared.q ?? start.q } : start,
   );
-  const [base, setBase] = useState(start);
+  const [base, setBase] = useState(shared?.original??start);
   const [time, setTime] = useState(shared?.t ?? (clock.extra ? shared?.x : undefined) ?? initialTime(m));
   const [play, setPlay] = useState(false);
   const [notice, setNotice] = useState('');
@@ -297,7 +302,7 @@ function Experiment({
   }
   function copy() {
     setPlay(false);
-    const link = location.origin + location.pathname + '#curve=' + [index, x, p, time, q].join(',');
+    const link = location.origin + location.pathname + curveHash(index,{x,p,q},time,base);
     setUrl(link);
     if (!navigator.clipboard) {
       setNotice('Select the link below.');
@@ -407,6 +412,7 @@ function Experiment({
         <aside className="sim-settings">
           <h3>{m.question}</h3>
           <p>{clock.hint}</p>
+          {onGuided&&<button className="guided-entry" onClick={()=>{setPlay(false);onGuided(m.name)}}><Icon name="compass" size={16}/> Start guided lab <Icon name="right" size={15}/></button>}
           {!clock.extra && <Slider axis={m.x} value={x} change={(v) => change('x', v)} />}
           <Slider axis={m.p} value={p} change={(v) => change('p', v)} />
           {clock.extra && <Slider axis={clock.extra} value={q} change={(v) => change('q', v)} />}

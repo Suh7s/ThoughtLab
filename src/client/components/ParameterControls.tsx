@@ -1,3 +1,4 @@
+import { bodyName } from '../visualization/bodyNames';
 import { Icon, Planet } from './LabIcons';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -372,7 +373,7 @@ export function ParameterControls({
         </summary>
 
         <div className="object-tabs">
-          {objects.map((obj) => {
+          {objects.map((obj,i) => {
             const palette = OBJECT_COLOR_PALETTE[obj.colorToken];
             const isSelected = obj.id === objects[activeIndex]?.id;
             return (
@@ -380,10 +381,11 @@ export function ParameterControls({
                 key={obj.id}
                 type="button"
                 className={`object-tab-btn ${isSelected ? 'active' : ''}`}
+                aria-pressed={isSelected}
                 onClick={() => onSelectObject(obj.id)}
               >
                 <span className="swatch-dot" style={{ background: palette.fill }} />
-                <span>{obj.label}</span>
+                <span>{bodyName(obj,i)}</span>
               </button>
             );
           })}
