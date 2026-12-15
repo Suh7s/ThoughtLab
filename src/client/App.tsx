@@ -783,6 +783,9 @@ export function App() {
                 <button onClick={()=>openTool('Research')}><Icon name="plot"/>Research</button>
                 <button onClick={()=>openTool('Measure')}><Icon name="measure"/>Measure</button>
                 <button onClick={()=>openTool('Tutor settings')}><Icon name="guide"/>Tutor settings</button>
+                <a className="tour-link" href="?tour" target="_blank" rel="noopener" aria-label="Watch tour (opens in a new tab)">
+                  <Icon name="play" />Watch tour
+                </a>
                 <span className="lab-status" title={COORDINATE_CONVENTION.unitSystem}>
                   <i className={'dot '+(local?'dot-warn':'dot-ok')}/>
                   {local?(nano?.status==='active'?'Gemini Nano · On device':'Offline guide'):healthOk===null?'Connecting':'Gemini online'}

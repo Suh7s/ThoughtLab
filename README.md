@@ -4,9 +4,11 @@
 
 Make a prediction, watch both flights and try to land on a target 30 metres away. ThoughtLab has 28 interactive physics and math experiments. The public lab is free and runs in your browser. You can start without an account, an API key or an installation.
 
-**[Try the two throws](https://suh7s.github.io/ThoughtLab/#guided=two-throws)**　·　[Browse all 28 labs](https://suh7s.github.io/ThoughtLab/#guided)　·　[Open the workbench](https://suh7s.github.io/ThoughtLab/)
+**[Try the two throws](https://suh7s.github.io/ThoughtLab/#guided=two-throws)**　·　[Watch the 48-second tour](https://suh7s.github.io/ThoughtLab/?tour)　·　[Browse all 28 labs](https://suh7s.github.io/ThoughtLab/#guided)　·　[Open the workbench](https://suh7s.github.io/ThoughtLab/)
 
 [![Two throws at 20 m/s take different paths and land 35.31 metres from the starting point on level ground without air drag.](src/client/showcase/flight.png)](https://suh7s.github.io/ThoughtLab/#guided=two-throws)
+
+The [interactive tour](https://suh7s.github.io/ThoughtLab/?tour) has nine chapters. Select a timestamp to watch or use the arrow beside it to open the experiment. You can also read the transcript or download the captioned video for class. The workbench loads independently of the video.
 
 ## Pick a question
 

@@ -36,8 +36,11 @@ export function parseRun(input: string): Run | undefined {
     return runSchema.parse(JSON.parse(input.startsWith('#lab=') ? decodeURIComponent(input.slice(5)) : input));
   } catch { return; }
 }
+export function runHash(run: Run) {
+  return '#lab=' + encodeURIComponent(JSON.stringify(runSchema.parse(run)));
+}
 export function shareLink(run: Run) {
-  return location.origin + location.pathname + '#lab=' + encodeURIComponent(JSON.stringify(runSchema.parse(run)));
+  return location.origin + location.pathname + runHash(run);
 }
 export function describe(config: ExperimentConfig, m: SimulationMeasurements, mode: Level) {
   const first = m.objectSummaries[0]!;

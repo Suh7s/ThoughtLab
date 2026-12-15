@@ -1,6 +1,7 @@
 import { useId } from 'react';
 
 const lines = {
+  play: 'M6 4l13 8-13 8z',
   compass: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Zm-6-4-2.3 5.7L8 16l2.3-5.7L16 8Z',
   right: 'M4 12h16m-7-7 7 7-7 7',
   left: 'M20 12H4m7-7-7 7 7 7',

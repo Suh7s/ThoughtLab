@@ -112,6 +112,7 @@ input {
 }
 .family-switcher button,
 .header-tools button,
+.work-menu-list a,
 .work-menu summary,
 .quick-actions button,
 .analysis-actions button,
@@ -145,6 +146,7 @@ input {
 }
 .family-switcher button:hover,
 .header-tools button:hover,
+.work-menu-list a:hover,
 .work-menu summary:hover,
 .quick-actions button:hover,
 .analysis-actions button:hover,
@@ -186,6 +188,11 @@ input {
 .work-menu-list {
   display: grid;
   gap: 2px;
+}
+.work-menu-list .tour-link {
+  text-decoration: none;
+  padding-inline: 10px;
+  justify-content: flex-start;
 }
 .work-menu-list button {
   justify-content: flex-start;
